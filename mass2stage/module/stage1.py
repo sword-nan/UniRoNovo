@@ -341,6 +341,19 @@ def train(config_path: str):
     start = time.time()
     config = Config(config_path)
     trainer_config = train_configs.TrainerConfig(**config["trainer"])
+    checkpoint_path = trainer_config.checkpoint_path
+    if checkpoint_path is not None:
+        module = Stage1.load_from_checkpoint(
+            trainer_config.checkpoint_path,
+            map_location="cpu"
+        )
+        config = module.config
+        trainer_config = module.trainer_config
+        if trainer_config.checkpoint_path is None:
+            trainer_config.checkpoint_path = checkpoint_path
+    else:
+        module = Stage1(config.dict())
+    
     data_module = DeNovoDataLoaderModule(
         data_configs.DataConfig(**config["data"]),
         tokenizer_configs.SpectrumTokenizerConfig(
@@ -350,15 +363,8 @@ def train(config_path: str):
             **config["tokenizer"]["peptide"]
         )
     )
-    module = Stage1(config.dict())
     end = time.time()
     print(f"prepare the data and model modules consume {end - start :.2f} s")
-    if trainer_config.checkpoint_path is not None:
-        module = Stage1.load_from_checkpoint(
-            trainer_config.checkpoint_path,
-            map_location="cpu"
-        )
-    
     pipeline(
         module,
         trainer_config,

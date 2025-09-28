@@ -1,5 +1,5 @@
 import logging
-from typing import Any, Union
+from typing import Any, Union, Literal
 from pprint import pformat
 from jinja2 import Template
 from dataclasses import dataclass
@@ -29,6 +29,7 @@ class TrainerConfig:
     random_seed: int=42
     save_top_k: int=None
     distributed: str="auto"
+    mode: Literal["full_state", "weight_only"]="weight_only"
     checkpoint_path: str=None
     grad_norm_clip: float=None
     show_progress_bar: bool=False

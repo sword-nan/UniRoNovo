@@ -46,6 +46,7 @@ trainer:
   grad_scaler_enable: true
   distributed: "ddp"
   gradient_accumulation_steps: 4
+  checkpoint_path: "/ai/share/workspace/pengxiong/mass2Stage/outputs/checkpoints/checkpoints_step=39805_val_top1_acc=0.9480.ckpt"
   summarywriter_folder: "/ai/share/workspace/pengxiong/mass2Stage/outputs/tb"
   model_save_folder: "/ai/share/workspace/pengxiong/mass2Stage/outputs/checkpoints"
 

@@ -189,7 +189,11 @@ def pipeline(
     )
     results = None
     if mode == "train":
-        trainer.fit(module, datamodule=data_module)
+        trainer.fit(
+            module,
+            datamodule=data_module,
+            ckpt_path=trainer_config.checkpoint_path if trainer_config.mode == "full_state" else None
+        )
 
     elif mode == "test":
         # 多卡预测可以考虑在 dataset 中返回 idx 进行处理
