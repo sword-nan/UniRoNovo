@@ -20,7 +20,7 @@ from mass2stage.data.dataloaders import BaseDataModule
 
 class BaseModule(ABC, LightningModule):
     """Lightning Base Class"""
-    def __init__(self, config):
+    def __init__(self, config: dict):
         super().__init__()
         self.config: dict = config
         self.model_config: dict = config["model"]

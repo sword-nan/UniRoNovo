@@ -165,7 +165,7 @@ class Stage1(BaseModule, MixIn):
         spectra: torch.FloatTensor,
         precursors: torch.FloatTensor,
         spectra_mask: torch.FloatTensor,
-        peptide_token: torch.FloatTensor,
+        peptide_token: torch.LongTensor,
         peptide_mask: torch.BoolTensor,
     ):
         # device = spectra.device
