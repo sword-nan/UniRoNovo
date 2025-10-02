@@ -186,8 +186,8 @@ class SelfAttention(nn.Module):
         return model_configs.AttentionOutput(
             atten_output=atten_output,
             past_key_value=model_configs.KVCache(
-                key=k.detach() if self.training else k,
-                value=v.detach() if self.training else v
+                key=k,
+                value=v,
             ) if cache_return_config.return_cache else None
         )
 
@@ -589,3 +589,25 @@ class Encoder(nn.Module):
             cache,
             cache_return_config
         )
+
+class LMHead(nn.Module):
+    def __init__(
+        self,
+        hidden_size: int,
+        vocab_size: int,
+        activation: Literal["relu", "selu", "gelu", "silu"]="selu"
+    ):
+        super().__init__()
+        self.dense = nn.Linear(hidden_size, hidden_size)
+        self._activation = get_activations(activation)
+        self.layer_norm = nn.RMSNorm(hidden_size)
+        self.decoder = nn.Linear(hidden_size, vocab_size, bias=False)
+        self.bias = nn.Parameter(torch.zeros(vocab_size))
+        self.decoder.bias = self.bias
+
+    def forward(self, hidden_states: torch.Tensor):
+        hidden_states = self.dense(hidden_states)
+        hidden_states = self._activation(hidden_states)
+        hidden_states = self.layer_norm(hidden_states)
+        logits = self.decoder(hidden_states)
+        return logits
