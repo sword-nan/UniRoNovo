@@ -73,7 +73,7 @@ class BaseDataModule(LightningDataModule):
     def test_dataloader(self):
         return DataLoader(
             self.test_dataset,
-            batch_size=self.data_config.val_batch_size,
+            batch_size=self.data_config.test_batch_size,
             collate_fn=self.custom_collatefn,
             num_workers=self.data_config.n_workers,
             shuffle=False,

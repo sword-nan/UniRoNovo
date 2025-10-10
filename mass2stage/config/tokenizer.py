@@ -7,9 +7,11 @@ class SpectrumTokenizerConfig:
     max_mz: float=4500.0
     min_intensity: float=0.01
     remove_precursor_tol: float=2.0
+    padding: bool=True
 
 @dataclass
 class PTMTokenizerConfig:
     max_len: int=128
     reverse: bool=True
     residues: str="massivekb"
+    padding: bool=True

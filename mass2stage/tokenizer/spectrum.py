@@ -11,12 +11,14 @@ class SpectrumTokenizer:
         max_mz: float = 2500.0,
         min_intensity: float = 0.1,
         remove_precursor_tol: float = 2.0,
+        padding: bool=True
     ):
         self.n_top_peaks = n_top_peaks
         self.min_mz = min_mz
         self.max_mz = max_mz
         self.min_intensity = min_intensity
         self.remove_precursor_tol = remove_precursor_tol
+        self.padding = padding
 
     def tokenize(
         self,
@@ -49,7 +51,7 @@ class SpectrumTokenizer:
             spectrum.scale_intensity("root", 1)
             intensities = spectrum.intensity / np.linalg.norm(spectrum.intensity)
             mz, intensities = spectrum.mz, spectrum.intensity
-            if len(mz) < self.n_top_peaks:
+            if self.padding and len(mz) < self.n_top_peaks:
                 mz = np.pad(mz, (0, self.n_top_peaks - len(mz)), 'constant')
                 intensities = np.pad(intensities, (0, self.n_top_peaks - len(intensities)), 'constant')
             

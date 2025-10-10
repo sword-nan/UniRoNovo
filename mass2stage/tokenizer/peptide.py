@@ -79,10 +79,12 @@ class PTMPeptideTokenizer:
         residues: Union[Dict, Literal["canonical", "massivekb"]] = "canonical",
         max_len: int=inf,
         reverse: bool=False,
+        padding: bool=True
     ):
         """Initialize the PeptideMass object"""
         self.max_len = max_len
         self.reverse = reverse
+        self.padding = padding
         if isinstance(residues, dict):
             self.masses = residues
         else:
@@ -221,9 +223,14 @@ class PTMPeptideTokenizer:
         if len(seq) > self.max_len:
             seq = seq[: self.max_len]
         seq = [SOS] + seq + [SOS]
-        if len(seq) < self.max_len + 2:
-            seq = seq + [PAD] * (self.max_len + 2 - len(seq))
+        if self.padding and len(seq) < self.max_len + 2:
+                seq = seq + [PAD] * (self.max_len + 2 - len(seq))
         return torch.LongTensor([self.vocab2idx[item] for item in seq])
+
+    def encode(self, seq: str):
+        seq = seq.replace("I", "L")
+        seq = re.split(r"(?<=.)(?=[A-Z])", seq)
+        return seq
 
     def reverse_tokenize(self, seq: str):
         seq = seq.replace("I", "L")
@@ -271,17 +278,17 @@ class PTMPeptideTokenizer:
 
         return [self.idx2vocab[int(item)] for item in valid_tokens]
 
-    def detokenize_seqence(self, tokens: torch.LongTensor):
+    def detokenize_sequence(self, tokens: torch.LongTensor):
 
         return "".join(self.detokenize(tokens))
 
     def tokens2mz(self, tokens: torch.LongTensor, charge: torch.LongTensor):
-        seq = self.detokenize_seqence(tokens)
+        seq = self.detokenize_sequence(tokens)
         mz = self.cal_seq_mz(seq, int(charge))
         return mz
 
     def tokens2mass(self, tokens: torch.LongTensor):
-        seq = self.detokenize_seqence(tokens)
+        seq = self.detokenize_sequence(tokens)
         mass = self.cal_seq_mass(seq)
         return mass
 
