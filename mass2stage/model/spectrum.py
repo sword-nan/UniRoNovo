@@ -4,7 +4,7 @@ from typing import Optional, Literal, Union, Iterable
 import torch
 import torch.nn as nn
 
-from mass2stage.model.components import FloatEncoder, FFN, Layer, get_activations
+from mass2stage.model.components import FloatEncoder, Layer, get_activations
 from mass2stage.config import model as model_configs
 
 class PeakEncoder(nn.Module):

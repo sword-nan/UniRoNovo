@@ -47,17 +47,18 @@ def recover_hidden_states(hidden_states: torch.Tensor):
 
 def _apply_rotary_pos_emb(hidden_states: torch.Tensor, sinusoidal_pos: tuple[torch.Tensor, torch.Tensor]):
     cos_emb, sin_emb = sinusoidal_pos
+    # print(f"apply rotary pos emb: hidden_states.dtype, cos_emb.dtype, sin_emb.dtype: {hidden_states.dtype}, {cos_emb.dtype}, {sin_emb.dtype}")
     front, behind = hidden_states.chunk(2, dim=-1)
     if cos_emb.dim() == 3:
         cos_emb = cos_emb[:, None, :, :]
         sin_emb = sin_emb[:, None, :, :]
-
+    # print(f"apply rotary pos emb: front.dtype, behind.dtype: {front.dtype}, {behind.dtype}")
     rotated_front = front * cos_emb - behind * sin_emb
     # [batch_size, n_head, seq_len, d // 2]
     rotated_behind = behind * cos_emb + front * sin_emb
     # [batch_size, n_head, seq_len, d]
     outputs = torch.cat([rotated_front, rotated_behind], dim=-1)
-    return outputs
+    return outputs.to(hidden_states.dtype)
 
 class FloatEncoder(nn.Module):
     def __init__(
@@ -90,8 +91,9 @@ class FloatEncoder(nn.Module):
     def get_cos_sin_emb(self, positions: torch.Tensor):
         if positions.dim() == 2:
             positions = positions.unsqueeze(-1)
-        
+        # print(f"FloatEncoder: positions.dtype: {positions.dtype}")
         outputs = self.w * positions
+        # print(f"FloatEncoder: outputs.dtype: {outputs.dtype}")
         return outputs.cos(), outputs.sin()
 
     def forward(self, x: torch.Tensor):
@@ -103,6 +105,7 @@ class FloatEncoder(nn.Module):
         """
         x = x[:, :, None]
         cos_emb, sin_emb = self.get_cos_sin_emb(x)
+        # print(f"FloatEncoder: cos_emb.dtype, sin_emb.dtype: {cos_emb.dtype}, {sin_emb.dtype}")
         return torch.cat([sin_emb, cos_emb], dim=-1)
 
 class WordEmbeddings(nn.Module):
@@ -159,17 +162,19 @@ class SelfAttention(nn.Module):
         q = self.query(hidden_states)
         k = self.key(hidden_states)
         v = self.value(hidden_states)
+        # print(f"linear: q.dtype, k.dtype, v.dtype: {q.dtype}, {k.dtype}, {v.dtype}")
         q = prepare_for_scores(q, self.n_head, self.d_head)
         k = prepare_for_scores(k, self.n_head, self.d_head)
         v = prepare_for_scores(v, self.n_head, self.d_head)
-
+        # print(f"prepare_for_scores: q.dtype, k.dtype, v.dtype: {q.dtype}, {k.dtype}, {v.dtype}")
         q = _apply_rotary_pos_emb(q, pos_emb)
         k = _apply_rotary_pos_emb(k, pos_emb)
-        
+        # print(f"_apply_rotary_pos_emb: q.dtype, k.dtype: {q.dtype}, {k.dtype}")
         if past_key_value is not None:
             k = torch.cat([past_key_value.key, k], dim=2)
             v = torch.cat([past_key_value.value, v], dim=2)
         
+        # print(f"apply kv cache: k.dtype, v.dtype: {k.dtype}, {v.dtype}")
         if attention_mask is not None:
             if attention_mask.dim() == 2:
                 attention_mask = attention_mask[:, None, None, :]
@@ -432,8 +437,10 @@ class Encoder(nn.Module):
                 cache_return_config=cache_return_config
             )
             hidden_states = layer_outputs.last_hidden_states
-            key_values_cache.append(layer_outputs.past_key_value)
-            all_hidden_states.append(hidden_states)
+            if cache_return_config.return_cache:
+                key_values_cache.append(layer_outputs.past_key_value)
+            if cache_return_config.return_hidden_states:
+                all_hidden_states.append(hidden_states)
         
         return hidden_states, all_hidden_states, key_values_cache
 
