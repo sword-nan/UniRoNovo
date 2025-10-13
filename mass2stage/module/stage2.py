@@ -111,6 +111,21 @@ class Stage2(BaseModule):
         self.log(f"{prefix}accuracy", accuracy, prog_bar=train, **kwargs)
 
         return loss
+    
+    def inference_batch(self, src_len: int, cache: model_configs.Cache, spectra_mask: torch.BoolTensor, peptide_token: torch.LongTensor):
+        hidden_states = self.word_embedding(peptide_token)
+        decoder_outputs = self.encoder.decode(
+            hidden_states,
+            src_len,
+            spectra_mask,
+            cache,
+            model_configs.EncoderOutputConfig(
+                return_cache=False,
+                return_hidden_states=False
+            )
+        )
+        logits: torch.Tensor = self.head(decoder_outputs.last_hidden_states)
+        return logits
 
 @fn_registry("train")
 def train(config_path: str):
@@ -147,4 +162,32 @@ def train(config_path: str):
         trainer_config,
         data_module,
         "train"
+    )
+    
+@fn_registry("predict")
+def predict(config_path: str):
+    import time
+    start = time.time()
+    config = Config(config_path)
+    module = Stage2.load_from_checkpoint(
+        config["predict"]["ckpt_path"],
+        map_location="cpu"
+    )
+    data_module = DeNovoDataLoaderModule(
+        data_configs.DataConfig(**config["data"]),
+        tokenizer_configs.SpectrumTokenizerConfig(
+            **config["tokenizer"]["spectrum"]
+        ),
+        tokenizer_configs.PTMTokenizerConfig(
+            **config["tokenizer"]["peptide"]
+        )
+    )
+    end = time.time()
+    print(f"prepare the data and model modules consume {end - start :.2f} s")
+    pipeline(
+        module,
+        None,
+        data_module,
+        "predict",
+        config["predict"]["output_path"]
     )
