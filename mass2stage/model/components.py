@@ -469,7 +469,7 @@ class Encoder(nn.Module):
         
         middle_mask = torch.ones((batch_size, tgt_len, generated_len), dtype=torch.bool).to(device)
         causal_mask = torch.ones(
-            (tgt_len, tgt_len), 
+            (tgt_len, tgt_len),
             dtype=torch.bool
         ).to(device)
         causal_mask = torch.tril(causal_mask, diagonal=0)
@@ -480,20 +480,12 @@ class Encoder(nn.Module):
     def encode(
         self,
         hidden_states: torch.Tensor,
+        pos_emb: tuple[torch.Tensor, torch.Tensor],
         attention_mask: Optional[torch.BoolTensor] = None,
         cache_return_config: model_configs.EncoderOutputConfig=model_configs.default_output_config
     ):
-        batch_size, seq_len = hidden_states.shape[:2]
+        batch_size = hidden_states.shape[0]
         device = hidden_states.device
-
-        positions = torch.arange(seq_len, device=device)[None, :].repeat(batch_size, 1)
-        pos_emb = self.rope.get_cos_sin_emb(positions)
-
-        if attention_mask is None:
-            cur_valid_length = torch.full((batch_size,), seq_len, device=device, dtype=torch.long)
-        else:
-            cur_valid_length = attention_mask.float().sum(dim=1).long()
-
         hidden_states, all_hidden_states, key_values_cache = self._forward_layers(
             hidden_states,
             pos_emb,
@@ -506,7 +498,7 @@ class Encoder(nn.Module):
             hidden_states=all_hidden_states if cache_return_config.return_hidden_states else None,
             cache=model_configs.Cache(
                 kv_cache=key_values_cache,
-                cache_positions=cur_valid_length
+                cache_positions=torch.zeros(batch_size, dtype=torch.long).to(device)
             ) if cache_return_config.return_cache else None
         )
 
@@ -560,10 +552,10 @@ class Encoder(nn.Module):
         self,
         hidden_states: torch.Tensor,
         positions: torch.Tensor,
+        pos_emb: tuple[torch.Tensor, torch.Tensor],
         attention_mask: Optional[torch.Tensor]=None,
         cache_return_config: model_configs.EncoderOutputConfig=model_configs.default_output_config
     ):
-        pos_emb = self.rope.get_cos_sin_emb(positions)
         hidden_states, all_hidden_states, key_values_cache = self._forward_layers(
             hidden_states,
             pos_emb,

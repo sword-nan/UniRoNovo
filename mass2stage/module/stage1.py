@@ -53,7 +53,7 @@ class MixIn:
             dtype=torch.long,
             device=device
         ) + rank * batch_size
-        loss = F.cross_entropy(logits, targets)
+        loss = F.cross_entropy(logits, targets, label_smoothing=0.1)
         acc = (logits.argmax(dim=-1) == targets).float().mean()
         return loss, logits, acc
         # logits = torch.matmul(a, b.T)

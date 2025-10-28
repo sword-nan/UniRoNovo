@@ -44,9 +44,15 @@ class Stage2(BaseModule):
         spectrum_mask: torch.BoolTensor,
         cache_return_config: model_configs.EncoderOutputConfig
     ):
+        batch_size = mz.shape[0]
+        device = mz.device
         hidden_states = self.spectrum_encoder(mz, intensity, spectrum_mask)
+        precursor_positions = torch.zeros(batch_size, 1, device=device)
+        positions = torch.concat([precursor_positions, mz[:, 1:]], dim=1)
+        pos_emb = self.spectrum_encoder.rope.get_cos_sin_emb(positions)
         output: model_configs.EncoderOutput = self.encoder.encode(
             hidden_states,
+            pos_emb,
             spectrum_mask,
             cache_return_config
         )

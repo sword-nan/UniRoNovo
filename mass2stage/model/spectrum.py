@@ -16,22 +16,27 @@ class PeakEncoder(nn.Module):
     ):
         super().__init__()
         self.mz_encoder = FloatEncoder(
-            hidden_size,
+            hidden_size // 2,
             lambda_min=lambda_min,
             lambda_max=lambda_max
         )
-        self.int_encoder = torch.nn.Linear(1, hidden_size, bias=False)
+        self.int_encoder = FloatEncoder(
+            hidden_size - hidden_size // 2,
+            lambda_min=1e-6,
+            lambda_max=1
+        )
 
     def forward(self, mz: torch.FloatTensor, intensity: torch.FloatTensor):
         encoded_mz = self.mz_encoder(mz)
         encoded_intensity = self.int_encoder(intensity)
-        return encoded_mz + encoded_intensity
+        encoded = torch.cat([encoded_mz, encoded_intensity], dim=-1)
+        return encoded
 
 class MultiFeedForwardModule(nn.Module):
     def __init__(
         self,
         input_size: int,
-        hidden_size: Union[int, Iterable[int]],
+        hidden_size: Optional[Union[int, Iterable[int]]],
         output_size: int,
         *,
         activation: Literal["relu", "selu", "gelu"] = "gelu",
@@ -94,7 +99,7 @@ class SpectrumEncoder(nn.Module):
             lambda_max
         )
         self.rope = FloatEncoder(
-            hidden_size=hidden_size // n_head,
+            hidden_size // n_head,
             scale=1,
             lambda_min=lambda_min,
             lambda_max=lambda_max
@@ -120,7 +125,7 @@ class SpectrumEncoder(nn.Module):
         batch_size = mz.shape[0]
         peak = self.peak_encoder(
             mz=mz[:, 1:],
-            intensity=intensity[:, 1:].unsqueeze(dim=2)
+            intensity=intensity[:, 1:]
         )
         precursor = self.precursor_encoder(mz[:, [0]])
         precursor = self.precursor_projection(precursor)

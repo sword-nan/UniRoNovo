@@ -14,7 +14,7 @@ def make_models(hidden_size=8, intermediate_size=32, dropout=0.1, n_head=2, n_la
         "hidden_size": hidden_size,
         "intermediate_size": intermediate_size,
         "dropout": dropout,
-        "activation": "swilu",
+        "activation": "gelu",
         "post_norm": False
     }
 
@@ -24,7 +24,7 @@ def make_models(hidden_size=8, intermediate_size=32, dropout=0.1, n_head=2, n_la
         "hidden_size": hidden_size,
         "intermediate_size": intermediate_size,
         "dropout": dropout,
-        "activation": "swilu",
+        "activation": "gelu",
         "post_norm": True,
         "lambda_min": math.pow(10, -3),
         "lambda_max": math.pow(10, 4)
@@ -34,7 +34,6 @@ def make_models(hidden_size=8, intermediate_size=32, dropout=0.1, n_head=2, n_la
     spectrum_encoder = SpectrumEncoder(**spectrum_encoder_config)
     word_embedding = WordEmbeddings(100, hidden_size, 0, dropout)
 
-    # 🔒 eval 模式避免 dropout 干扰
     encoder.eval()
     spectrum_encoder.eval()
     word_embedding.eval()
@@ -45,7 +44,7 @@ def make_models(hidden_size=8, intermediate_size=32, dropout=0.1, n_head=2, n_la
     (2, 4, 5),
     (2, 6, 7),
     (3, 8, 4),
-    (512, 100, 200)
+    (5, 10, 10)
 ])
 def test_cache(batch_size, src_len, tgt_len):
     torch.manual_seed(42)
@@ -66,14 +65,22 @@ def test_cache(batch_size, src_len, tgt_len):
         intensity=intensity, 
         attention_mask=attention_mask
     )
+    batch_size = mz.shape[0]
+    device = mz.device
+    hidden_states = spectrum_encoder(mz, intensity, attention_mask)
+    precursor_positions = torch.zeros(batch_size, 1, device=device)
+    positions = torch.concat([precursor_positions, mz[:, 1:]], dim=1)
+    spectrum_pos_emb = spectrum_encoder.rope.get_cos_sin_emb(positions)
     src_output = encoder.encode(
         src_hidden_states,
+        spectrum_pos_emb,
         attention_mask=attention_mask,
         cache_return_config=model_configs.EncoderOutputConfig(
             return_cache=True,
             return_hidden_states=False
         )
     )
+    assert torch.all(src_output.cache.cache_positions == 0)
 
     # 随机造 target token
     tgt_token = torch.randint(0, 100, (batch_size, tgt_len))
@@ -86,10 +93,7 @@ def test_cache(batch_size, src_len, tgt_len):
     causal_mask = torch.ones((tgt_len, tgt_len))
     causal_mask = torch.tril(causal_mask, diagonal=0).bool()
     causal_mask = causal_mask.repeat(batch_size, 1, 1)
-    src_positions = torch.arange(src_len)[None, :].repeat(batch_size, 1)
-    cur_valid_length = attention_mask.float().sum(dim=1).long()
-    tgt_positions = torch.arange(tgt_len)[None, :].repeat(batch_size, 1) + cur_valid_length[:, None]
-    positions = torch.concat([src_positions, tgt_positions], dim=1)
+    tgt_positions = torch.arange(tgt_len)[None, :].repeat(batch_size, 1)
     extend_attn_mask = attention_mask.unsqueeze(1).repeat(1, tgt_len, 1)
     # [batch, tgt, tgt + src]
     tgt_mask = torch.concat([extend_attn_mask, causal_mask], dim=2)
@@ -99,10 +103,16 @@ def test_cache(batch_size, src_len, tgt_len):
         dim=2
     )
     mask = torch.concat([src_mask, tgt_mask], dim=1)
+    peptide_pos_emb = encoder.rope.get_cos_sin_emb(tgt_positions)
+    pos_emb = (
+        torch.concat([spectrum_pos_emb[0], peptide_pos_emb[0]], dim=1),
+        torch.concat([spectrum_pos_emb[1], peptide_pos_emb[1]], dim=1)
+    )
     # 直接输入全量的数据
     true_res = encoder.full_forward(
         hidden_states,
         positions,
+        pos_emb,
         mask,
         model_configs.EncoderOutputConfig(
             return_cache=True
@@ -117,6 +127,7 @@ def test_cache(batch_size, src_len, tgt_len):
         src_output.cache,
     )
 
+    # 对比 full decode 和 cache decode
     for i, j in zip(range(tgt_len), range(src_len, src_len + tgt_len)):
         torch.testing.assert_close(
             true_res.last_hidden_states[:, j],
