@@ -5,3 +5,4 @@ outputs/**
 *.pt
 .vscode/*
 *.yaml
+*.ipynb
