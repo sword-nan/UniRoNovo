@@ -22,7 +22,7 @@ def lazy_import_module(module: str):
 )
 @click.option(
     "--operation",
-    type=Literal["train", "eval", "inference"],
+    type=click.Choice(["train", "eval", "inference"]),
     help="Operation to execute: train (training), eval (evaluation), or inference (prediction)."
 )
 @click.option(
