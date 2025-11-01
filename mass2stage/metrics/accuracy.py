@@ -3,6 +3,8 @@ from collections.abc import Iterable
 import numpy as np
 from tqdm import tqdm
 from spectrum_utils.utils import mass_diff
+from sklearnex import patch_sklearn
+patch_sklearn()
 from sklearn.metrics import auc
 from mass2stage.tokenizer.peptide import CANONICAL, MASSIVEKB, PTMPeptideTokenizer
 

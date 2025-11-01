@@ -93,7 +93,7 @@ class Stage2(BaseModule):
             logits.reshape(-1, logits.shape[-1]),
             peptide_token[:, 1:].reshape(-1),
             ignore_index=self.model_config["peptide"]["pad_token_id"],
-            label_smoothing=0.1
+            label_smoothing=0.05
         )
         accuracy = self.full_accuracy(logits, peptide_token[:, 1:], peptide_mask[:, 1:])
         return loss, accuracy

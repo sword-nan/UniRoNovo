@@ -6,3 +6,5 @@ outputs/**
 .vscode/*
 *.yaml
 *.ipynb
+*.out
+**/test.py

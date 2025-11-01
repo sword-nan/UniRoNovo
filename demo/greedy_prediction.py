@@ -1,8 +1,9 @@
 import sys
 sys.path.append("..")
 from pathlib import Path
-from typing import Sequence
+from typing import Sequence, Literal
 
+import click
 import torch
 import torch.nn.functional as F
 import numpy as np
@@ -24,6 +25,11 @@ def predict(
     desc: str,
     gradscaling_enabled: bool=True
 ):
+    result_dtype = np.dtype([
+        ("ground_truth", "U80"),
+        ("prediction", "U80"),
+        ("score", np.float32)
+    ])
     tokenizer = data_module.peptide_tokenizer
     start_end_token = tokenizer.vocab2idx[SOS]
     batch: Sequence[torch.Tensor]
@@ -98,56 +104,118 @@ def predict(
     )
     return result
 
-module = Stage2.load_from_checkpoint(
-    "../outputs/checkpoints/checkpoints_step=121368_val_accuracy=0.7972.ckpt",
-    map_location="cpu"
-)
-max_len = 80
-dtype = torch.float32
-result_dtype = np.dtype([
-    ("ground_truth", "U80"),
-    ("prediction", "U80"),
-    ("score", np.float32)
-])
-device = "cuda:0"
-module = module.to(device, dtype=dtype)
-module.eval()
+def __v1(
+    module: torch.nn.Module,
+    device: torch.device,
+):
+    max_len = 80
+    dtype = torch.float32
+    module = module.to(device, dtype=dtype)
+    module.eval()
 
-# v1
-# v1_dir_path = Path("/ai/share/workspace/pengxiong/data/Mass/v1")
-# v2
-v2_dir_path = Path("/ai/share/workspace/pengxiong/data/Mass/v2")
-result_dir_path = Path("./v2")
-result_dir_path.mkdir(parents=True, exist_ok=True)
-result_dir_path.expanduser().resolve()
-# for species_path in v2_dir_path.glob("*"):
-for path in v2_dir_path.glob("*.hdf5"):
-    desc = path.stem.split("_")[0]
-    print(f"start to predict the {desc} species")
-    data_module = DeNovoDataLoaderModule(
-        data_configs.DataConfig(
-            train_path=path.expanduser().resolve(),
-            val_path=path.expanduser().resolve(),
-            test_path=path.expanduser().resolve(),
-            train_batch_size=256,
-            val_batch_size=256,
-            test_batch_size=512,
-            n_workers=16
-        ),
-        tokenizer_configs.SpectrumTokenizerConfig(
-            n_top_peaks=300,
-            min_mz=50.0,
-            max_mz=4500.0,
-            min_intensity=0.01,
-            remove_precursor_tol=2.0,
-            padding=False
-        ),
-        tokenizer_configs.PTMTokenizerConfig(
-            max_len=max_len,
-            reverse=True,
-            residues="massivekb",
-            padding=False
+    # v1
+    v1_dir_path = Path("/data1/xp/data/Mass/v1")
+    result_dir_path = Path("./v1")
+    result_dir_path.mkdir(parents=True, exist_ok=True)
+    result_dir_path.expanduser().resolve()
+    for species_path in v1_dir_path.glob("*"):
+        for path in species_path.glob("test*.hdf5"):
+            desc = path.stem.split("_")[-1]
+            if (result_dir_path / f"{desc}.npy").exists():
+                continue
+            print(f"start to predict the {desc} species")
+            data_module = DeNovoDataLoaderModule(
+                data_configs.DataConfig(
+                    train_path=path.expanduser().resolve(),
+                    val_path=path.expanduser().resolve(),
+                    test_path=path.expanduser().resolve(),
+                    train_batch_size=5,
+                    val_batch_size=5,
+                    test_batch_size=50,
+                    n_workers=16
+                ),
+                tokenizer_configs.SpectrumTokenizerConfig(
+                    n_top_peaks=150,
+                    min_mz=50.0,
+                    max_mz=2500.0,
+                    min_intensity=0.01,
+                    remove_precursor_tol=2.0,
+                    padding=False
+                ),
+                tokenizer_configs.PTMTokenizerConfig(
+                    max_len=max_len,
+                    reverse=True,
+                    residues="massivekb",
+                    padding=False
+                )
+            )
+            result = predict(module, data_module, max_len, device, dtype, desc, True)
+            np.save(result_dir_path / f"{desc}.npy", result)
+
+def __v2(module: torch.nn.Module, device: torch.device):
+    max_len = 80
+    dtype = torch.float32
+    module = module.to(device, dtype=dtype)
+    module.eval()
+    
+    v2_dir_path = Path("/data1/xp/data/Mass/v2")
+    result_dir_path = Path("./v2")
+    result_dir_path.mkdir(parents=True, exist_ok=True)
+    result_dir_path.expanduser().resolve()
+    for path in v2_dir_path.glob("*.hdf5"):
+        desc = path.stem.split("_")[0]
+        if (result_dir_path / f"{desc}.npy").exists():
+            continue
+        print(f"start to predict the {desc} species")
+        data_module = DeNovoDataLoaderModule(
+            data_configs.DataConfig(
+                train_path=path.expanduser().resolve(),
+                val_path=path.expanduser().resolve(),
+                test_path=path.expanduser().resolve(),
+                train_batch_size=5,
+                val_batch_size=5,
+                test_batch_size=50,
+                n_workers=16
+            ),
+            tokenizer_configs.SpectrumTokenizerConfig(
+                n_top_peaks=150,
+                min_mz=50.0,
+                max_mz=2500.0,
+                min_intensity=0.01,
+                remove_precursor_tol=2.0,
+                padding=False
+            ),
+            tokenizer_configs.PTMTokenizerConfig(
+                max_len=max_len,
+                reverse=True,
+                residues="massivekb",
+                padding=False
+            )
         )
+        result = predict(module, data_module, max_len, device, dtype, desc, True)
+        np.save(result_dir_path / f"{desc}.npy", result)
+
+@click.command()
+@click.option(
+    "--func",
+    default="v1",
+    type=click.Choice(["v1", "v2"]),
+    help=""
+)
+@click.option("--device", help="The cuda/cpu device to run the process.")
+def main(func: Literal["v1", "v2"], device: str):
+    if device != "cpu" and not device.startswith("cuda"):
+        raise ValueError(f"The device must be started with cuda if you want to use the gpu device")
+    
+    module = Stage2.load_from_checkpoint(
+        "../outputs/checkpoints/massiveKB_stage2/checkpoints_step=105681_val_accuracy=0.7337.ckpt",
+        map_location="cpu"
     )
-    result = predict(module, data_module, max_len, device, dtype, desc, True)
-    np.save(result_dir_path / f"{desc}.npy", result)
+    if func == "v1":
+        __v1(module, device)
+    
+    if func == "v2":
+        __v2(module, device)
+
+if __name__ == "__main__":
+    main()
