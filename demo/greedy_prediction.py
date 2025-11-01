@@ -197,24 +197,29 @@ def __v2(module: torch.nn.Module, device: torch.device):
 
 @click.command()
 @click.option(
-    "--func",
+    "--dataset",
     default="v1",
     type=click.Choice(["v1", "v2"]),
-    help=""
+    help="The dataset to predict, v1 or v2."
+)
+@click.option(
+    "--ckpt",
+    type=click.Path(exists=True),
+    help="The checkpoint path to load the model."
 )
 @click.option("--device", help="The cuda/cpu device to run the process.")
-def main(func: Literal["v1", "v2"], device: str):
+def main(dataset: Literal["v1", "v2"], device: str, ckpt: str):
     if device != "cpu" and not device.startswith("cuda"):
         raise ValueError(f"The device must be started with cuda if you want to use the gpu device")
     
     module = Stage2.load_from_checkpoint(
-        "../outputs/checkpoints/massiveKB_stage2/checkpoints_step=105681_val_accuracy=0.7337.ckpt",
+        ckpt,
         map_location="cpu"
     )
-    if func == "v1":
+    if dataset == "v1":
         __v1(module, device)
     
-    if func == "v2":
+    if dataset == "v2":
         __v2(module, device)
 
 if __name__ == "__main__":
