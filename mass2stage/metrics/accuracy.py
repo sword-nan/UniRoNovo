@@ -1,9 +1,12 @@
 import re
+from pathlib import Path
 from typing import Dict, Iterable, List, Tuple
 
 import numpy as np
+import pandas as pd
 from tqdm import tqdm
 from spectrum_utils.utils import mass_diff
+from mass2stage.tokenizer.peptide import PTMPeptideTokenizer
 
 def aa_match_prefix(
     peptide1: List[str],
@@ -161,11 +164,19 @@ def aa_match(
     """
     if mode == "best":
         return aa_match_prefix_suffix(
-            peptide1, peptide2, aa_dict, cum_mass_threshold, ind_mass_threshold
+            peptide1,
+            peptide2,
+            aa_dict,
+            cum_mass_threshold,
+            ind_mass_threshold
         )
     elif mode == "forward":
         return aa_match_prefix(
-            peptide1, peptide2, aa_dict, cum_mass_threshold, ind_mass_threshold
+            peptide1,
+            peptide2,
+            aa_dict,
+            cum_mass_threshold,
+            ind_mass_threshold
         )
     elif mode == "backward":
         aa_matches, pep_match = aa_match_prefix(
@@ -279,7 +290,6 @@ def aa_match_metrics(
     )
     return float(aa_precision), float(aa_recall), float(pep_precision)
 
-
 def aa_precision_recall(
     aa_scores_correct: List[float],
     aa_scores_all: List[float],
@@ -312,3 +322,38 @@ def aa_precision_recall(
     n_aa_correct = sum([score > threshold for score in aa_scores_correct])
     n_aa_predicted = sum([score > threshold for score in aa_scores_all])
     return n_aa_correct / n_aa_predicted, n_aa_correct / n_aa_total
+
+def calculate_dataset_metrics(dir_path: Path, tokenizer: PTMPeptideTokenizer, beam_size: int):
+    df = pd.DataFrame(columns=["species", "aa_prec", "aa_recall", "peptide_recall"])
+    for f in dir_path.glob("*"):
+        print("-" * 50, f.stem, "-" * 50)
+        target_path = dir_path / f"{f.stem}" / f"{f.stem}_{beam_size}.npy"
+        result = np.load(target_path, allow_pickle=True)
+        ground_truth = result["ground_truth"]
+        prediction = result["prediction"]
+        # score = result["score"]
+        row = [f.stem]
+        aa_matches_batch, n_aa1, n_aa2 = aa_match_batch(
+            ground_truth,
+            prediction,
+            tokenizer.masses,
+            mode="best"
+        )
+        aa_precision, aa_recall, pep_recall = aa_match_metrics(
+            aa_matches_batch,
+            n_aa1,
+            n_aa2
+        )
+        row.append(aa_precision)
+        row.append(aa_recall)
+        row.append(pep_recall)
+        df.loc[len(df)] = row
+    
+    row = []
+    for column in df.columns:
+        if column == "species":
+            row.append("mean")
+        else:
+            row.append(df[column].mean())
+    df.loc[len(df)] = row
+    return df
