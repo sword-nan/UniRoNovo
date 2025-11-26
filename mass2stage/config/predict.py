@@ -1,9 +1,10 @@
 from dataclasses import dataclass
 
 @dataclass
-class BeamSearch:
-    beam_size: int=5
-    max_length: int=80
-    mass_tolerance: int=50
-    max_isotope: int=1
-    is_reverse: bool=False
+class BeamSearchConfig:
+    num_beams: int=10,
+    min_len: int=6,
+    max_len: int=80,
+    max_isotope: int=1,
+    mass_tolerance: float=50.0,
+    gradscaling_enabled: bool=True
