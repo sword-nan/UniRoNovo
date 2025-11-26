@@ -19,6 +19,9 @@ class Config:
 
     def __getitem__(self, name: str) -> Any:
         return self.config[name]
+    
+    def __setitem__(self, name: str, value: Any):
+        self.config[name] = value
 
     def __repr__(self):
         return repr(self.config)
