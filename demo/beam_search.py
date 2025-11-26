@@ -1,5 +1,3 @@
-import sys
-sys.path.append("/data2/xp/mass2stage")
 from typing import Optional
 from pathlib import Path
 from dataclasses import asdict
