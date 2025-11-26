@@ -1,5 +1,6 @@
 import sys
 sys.path.append("/data2/xp/mass2stage")
+from typing import Optional
 from pathlib import Path
 from dataclasses import asdict
 
@@ -16,7 +17,7 @@ from mass2stage.config.predict import BeamSearchConfig
 from mass2stage.module.generate import beam_search_direct
 
 # 24GB 显存最大容纳量
-N = 1000
+N = 500
 
 def init_module(ckpt_path: str, device: str):
     module = Stage2.load_from_checkpoint(ckpt_path, map_location="cpu")
@@ -34,6 +35,12 @@ def predict(config: Config, device: str, save_dir: str | Path):
 
     logger.info(f"Start to predict {config['name']} datasets.")
     beamsearch_config = BeamSearchConfig(**config["beam_search"])
+
+    save_path = save_dir / f"{config['name']}_{beamsearch_config.num_beams}.npy"
+    if save_path.exists():
+        logger.info(f"{save_path} already exists.")
+        return
+
     data_module = DeNovoDataLoaderModule(
         data_configs.DataConfig(**config["data"]),
         tokenizer_configs.SpectrumTokenizerConfig(**config["tokenizer"]["spectrum"]),
@@ -53,20 +60,28 @@ def predict(config: Config, device: str, save_dir: str | Path):
         beamsearch_config
     )
     logger.info(f"Finish to predict {config['name']} datasets.")
-    np.save(save_dir / f"{config['name']}_{beamsearch_config.num_beams}.npy", results)
+    np.save(save_path, results)
 
 @click.command()
 @click.option("--config_path", "-c", type=click.Path(exists=True), help="The config path.")
 @click.option("--device", "-d", help="The cuda/cpu device to run the process.")
 @click.option("--save_dir", "-s", type=click.Path(), help="The directory to save the results.")
-@click.option("--n_beams", "-b", type=int, default=-1, help="The number of beams to search.")
-def main(config_path: str, device: str, save_dir: str, n_beams: int):
+@click.option("--n_beams", "-b", type=int, default=None, help="The number of beams to search.")
+@click.option("--ckpt", "-k", type=click.Path(exists=True), default=None, help="The checkpoint path.")
+def main(config_path: str, device: str, save_dir: str, n_beams: Optional[int]=None, ckpt: Optional[str]=None):
     if device != "cpu" and not device.startswith("cuda"):
         raise ValueError(f"The device must be started with cuda if you want to use the gpu device")
     
     save_dir = Path(save_dir).resolve().absolute()
+    if ckpt is not None:
+        ckpt = Path(ckpt).resolve().absolute()
+    
     config = Config(config_path)
-    if n_beams > 0:
+
+    if ckpt is not None:
+        config["ckpt_path"] = str(ckpt)
+    
+    if n_beams is not None:
         config["beam_search"]["num_beams"] = n_beams
         config["data"]["test_batch_size"] = N // n_beams
 
