@@ -27,5 +27,5 @@ class Config:
         return self.config.copy()
 
     def _convert_optim_beta_type(self):
-        if "betas" in self.config["optimizer"]:
+        if "optimizer" in self.config and "betas" in self.config["optimizer"]:
             self.config["optimizer"]["betas"] = tuple(self.config["optimizer"]["betas"])
