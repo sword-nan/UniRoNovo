@@ -1,113 +1,76 @@
 import sys
-sys.path.append("..")
+sys.path.append("/data2/xp/mass2stage")
 from pathlib import Path
+from dataclasses import asdict
 
-import torch
+import click
+import loguru
 import numpy as np
 
 from mass2stage.data.dataloaders import DeNovoDataLoaderModule
 from mass2stage.module.stage2 import Stage2
+from mass2stage.config.config import Config
 import mass2stage.config.data as data_configs
 import mass2stage.config.tokenizer as tokenizer_configs
+from mass2stage.config.predict import BeamSearchConfig
 from mass2stage.module.generate import beam_search_direct
 
-module = Stage2.load_from_checkpoint(
-    "../outputs/checkpoints/checkpoints_step=121368_val_accuracy=0.7972.ckpt",
-    map_location="cpu"
-)
-max_len = 80
-beam_size = 10
-dtype = torch.float32
-device = "cuda:0"
-module = module.to(device, dtype=dtype)
-module.eval()
+# 24GB 显存最大容纳量
+N = 1000
 
-v2_dir_path = Path("/ai/share/workspace/pengxiong/data/Mass/v2")
-result_dir_path = Path("./v2")
-result_dir_path.mkdir(parents=True, exist_ok=True)
-result_dir_path.expanduser().resolve()
-# for species_path in v2_dir_path.glob("*"):
-for path in v2_dir_path.glob("*.hdf5"):
-    desc = path.stem.split("_")[0]
-    print(f"start to predict the {desc} species")
+def init_module(ckpt_path: str, device: str):
+    module = Stage2.load_from_checkpoint(ckpt_path, map_location="cpu")
+    module = module.to(device)
+    module.eval()
+    return module
+
+def predict(config: Config, device: str, save_dir: str | Path):
+    if isinstance(save_dir, str):
+        save_dir = Path(save_dir)
+        save_dir.mkdir(parents=True, exist_ok=True)
+    
+    logger = loguru.logger
+    logger.add(save_dir / f"{config['name']}.log")
+
+    logger.info(f"Start to predict {config['name']} datasets.")
+    beamsearch_config = BeamSearchConfig(**config["beam_search"])
     data_module = DeNovoDataLoaderModule(
-    data_configs.DataConfig(
-            train_path=path.expanduser().resolve(),
-            val_path=path.expanduser().resolve(),
-            test_path=path.expanduser().resolve(),
-            train_batch_size=256,
-            val_batch_size=256,
-            test_batch_size=200,
-            n_workers=16
-        ),
-    tokenizer_configs.SpectrumTokenizerConfig(
-            n_top_peaks=300,
-            min_mz=50.0,
-            max_mz=4500.0,
-            min_intensity=0.01,
-            remove_precursor_tol=2.0,
-            padding=False
-        ),
-    tokenizer_configs.PTMTokenizerConfig(
-            max_len=max_len,
-            reverse=True,
-            residues="massivekb",
-            padding=False
-        )
+        data_configs.DataConfig(**config["data"]),
+        tokenizer_configs.SpectrumTokenizerConfig(**config["tokenizer"]["spectrum"]),
+        tokenizer_configs.PTMTokenizerConfig(**config["tokenizer"]["peptide"]),
     )
-    result = beam_search_direct(
+
+    logger.info(f"Loading the checkpoint {config['ckpt_path']} to {device}.")
+    module = init_module(config["ckpt_path"], device)
+    
+    logger.info(f"Start to predict {config['name']} datasets with beam search.")
+    logger.info(f"Beam search config: {asdict(beamsearch_config)}")
+    results = beam_search_direct(
         module,
         data_module,
-        max_len,
         device,
-        dtype,
-        desc,
-        True,
-        beam_size,
+        config["name"],
+        beamsearch_config
     )
-    np.save(result_dir_path / f"beam{beam_size}_{desc}.npy", result)
+    logger.info(f"Finish to predict {config['name']} datasets.")
+    np.save(save_dir / f"{config['name']}_{beamsearch_config.num_beams}.npy", results)
 
-v1_dir_path = Path("/ai/share/workspace/pengxiong/data/Mass/v1")
-result_dir_path = Path("./v1")
-result_dir_path.mkdir(parents=True, exist_ok=True)
-result_dir_path.expanduser().resolve()
-for species_path in v1_dir_path.glob("*"):
-    for path in species_path.glob("test_set*.hdf5"):
-        desc = path.stem.split("_")[-1]
-        print(f"start to predict the {desc} species")
-        data_module = DeNovoDataLoaderModule(
-        data_configs.DataConfig(
-                train_path=path.expanduser().resolve(),
-                val_path=path.expanduser().resolve(),
-                test_path=path.expanduser().resolve(),
-                train_batch_size=256,
-                val_batch_size=256,
-                test_batch_size=200,
-                n_workers=16
-            ),
-        tokenizer_configs.SpectrumTokenizerConfig(
-                n_top_peaks=300,
-                min_mz=50.0,
-                max_mz=4500.0,
-                min_intensity=0.01,
-                remove_precursor_tol=2.0,
-                padding=False
-            ),
-        tokenizer_configs.PTMTokenizerConfig(
-                max_len=max_len,
-                reverse=True,
-                residues="massivekb",
-                padding=False
-            )
-        )
-        result = beam_search_direct(
-            module,
-            data_module,
-            max_len,
-            device,
-            dtype,
-            desc,
-            True,
-            beam_size,
-        )
-        np.save(result_dir_path / f"beam{beam_size}_{desc}.npy", result)
+@click.command()
+@click.option("--config_path", "-c", type=click.Path(exists=True), help="The config path.")
+@click.option("--device", "-d", help="The cuda/cpu device to run the process.")
+@click.option("--save_dir", "-s", type=click.Path(), help="The directory to save the results.")
+@click.option("--n_beams", "-b", type=int, default=-1, help="The number of beams to search.")
+def main(config_path: str, device: str, save_dir: str, n_beams: int):
+    if device != "cpu" and not device.startswith("cuda"):
+        raise ValueError(f"The device must be started with cuda if you want to use the gpu device")
+    
+    save_dir = Path(save_dir).resolve().absolute()
+    config = Config(config_path)
+    if n_beams > 0:
+        config["beam_search"]["num_beams"] = n_beams
+        config["data"]["test_batch_size"] = N // n_beams
+
+    predict(config, device, save_dir)
+
+if __name__ == "__main__":
+    main()

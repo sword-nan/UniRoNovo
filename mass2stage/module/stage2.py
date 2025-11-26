@@ -18,7 +18,6 @@ class Stage2(BaseModule):
         self.config = config
 
     def init_model(self):
-        print("start to init model")
         stage1_model = Stage1.load_from_checkpoint(
             self.config["stage1_ckpt_path"],
             map_location="cpu"
