@@ -1,4 +1,5 @@
 from dataclasses import asdict
+from pathlib import Path
 from typing import List, Tuple, Callable, Any
 
 import numpy as np
@@ -49,7 +50,7 @@ class BaseDataModule(LightningDataModule):
     val_dataset: Dataset=None
     test_dataset: Dataset=None
     data_config: data_configs.DataConfig=None
-
+    
     def train_dataloader(self):
         return DataLoader(
             self.train_dataset,
@@ -89,18 +90,22 @@ class SpectraDataLoaderModule(BaseDataModule):
         self.spectrum_tokenizer = SpectrumTokenizer(**asdict(spectrum_tokenizer_config))
         self.data_config = data_config
         self.custom_collatefn = spectra_embedding_collate_fn
-        self.train_dataset = SpectrumStream(
-            h5_path=self.data_config.train_path,
-            spectrum_tokenizer=self.spectrum_tokenizer
-        )
-        self.val_dataset = SpectrumStream(
-            h5_path=self.data_config.val_batch_size,
-            spectrum_tokenizer=self.spectrum_tokenizer
-        )
-        self.test_dataset = SpectrumStream(
-            h5_path=self.data_config.test_path,
-            spectrum_tokenizer=self.spectrum_tokenizer
-        )
+        
+        if self.data_config.train_path != "" and Path(self.data_config.train_path).exists():
+            self.train_dataset = SpectrumStream(
+                h5_path=self.data_config.train_path,
+                spectrum_tokenizer=self.spectrum_tokenizer
+            )
+        if self.data_config.val_path != "" and Path(self.data_config.val_path).exists():
+            self.val_dataset = SpectrumStream(
+                h5_path=self.data_config.val_path,
+                spectrum_tokenizer=self.spectrum_tokenizer
+            )
+        if self.data_config.test_path != "" and Path(self.data_config.test_path).exists():
+            self.test_dataset = SpectrumStream(
+                h5_path=self.data_config.test_path,
+                spectrum_tokenizer=self.spectrum_tokenizer
+            )
 
 class DeNovoDataLoaderModule(BaseDataModule):
     def __init__(
@@ -112,19 +117,24 @@ class DeNovoDataLoaderModule(BaseDataModule):
         self.data_config = data_config
         self.spectrum_tokenizer = SpectrumTokenizer(**asdict(spectrum_tokenizer_config))
         self.peptide_tokenizer = PTMPeptideTokenizer(**asdict(peptide_tokenizer_config))
-        self.train_dataset = DeNovoStream(
-            h5_path=self.data_config.train_path,
-            spectrum_tokenizer=self.spectrum_tokenizer,
-            peptide_tokenizer=self.peptide_tokenizer
-        )
-        self.val_dataset = DeNovoStream(
-            h5_path=self.data_config.val_path,
-            spectrum_tokenizer=self.spectrum_tokenizer,
-            peptide_tokenizer=self.peptide_tokenizer
-        )
-        self.test_dataset = DeNovoStream(
-            h5_path=self.data_config.test_path,
-            spectrum_tokenizer=self.spectrum_tokenizer,
-            peptide_tokenizer=self.peptide_tokenizer
-        )
+        if self.data_config.train_path != "" and Path(self.data_config.train_path).exists():
+            self.train_dataset = DeNovoStream(
+                h5_path=self.data_config.train_path,
+                spectrum_tokenizer=self.spectrum_tokenizer,
+                peptide_tokenizer=self.peptide_tokenizer
+            )
+        
+        if self.data_config.val_path != "" and Path(self.data_config.val_path).exists():
+            self.val_dataset = DeNovoStream(
+                h5_path=self.data_config.val_path,
+                spectrum_tokenizer=self.spectrum_tokenizer,
+                peptide_tokenizer=self.peptide_tokenizer
+            )
+        
+        if self.data_config.test_path != "" and Path(self.data_config.test_path).exists():
+            self.test_dataset = DeNovoStream(
+                h5_path=self.data_config.test_path,
+                spectrum_tokenizer=self.spectrum_tokenizer,
+                peptide_tokenizer=self.peptide_tokenizer
+            )
         self.custom_collatefn = denovo_collate_fn
