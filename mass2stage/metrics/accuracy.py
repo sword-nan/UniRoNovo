@@ -326,10 +326,10 @@ def aa_precision_recall(
 def calculate_dataset_metrics(dir_path: Path, tokenizer: PTMPeptideTokenizer, beam_size: int):
     df = pd.DataFrame(columns=["species", "aa_prec", "aa_recall", "peptide_recall"])
     for f in dir_path.glob("*"):
-        print("-" * 50, f.stem, "-" * 50)
         target_path = dir_path / f"{f.stem}" / f"{f.stem}_{beam_size}.npy"
         if not target_path.exists():
             continue
+        print("-" * 50, f.stem, "-" * 50)
         result = np.load(target_path, allow_pickle=True)
         ground_truth = result["ground_truth"]
         prediction = result["prediction"]
