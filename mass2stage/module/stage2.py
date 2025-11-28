@@ -1,3 +1,5 @@
+from pathlib import Path
+
 import torch
 import torch.nn.functional as F
 
@@ -18,10 +20,14 @@ class Stage2(BaseModule):
         self.config = config
 
     def init_model(self):
-        stage1_model = Stage1.load_from_checkpoint(
-            self.config["stage1_ckpt_path"],
-            map_location="cpu"
-        )
+        if "stage1_ckpt_path" not in self.config or not Path(self.config["stage1_ckpt_path"]).exists():
+            stage1_model = Stage1(self.config)
+        else:
+            stage1_model = Stage1.load_from_checkpoint(
+                self.config["stage1_ckpt_path"],
+                map_location="cpu"
+            )
+        
         self.spectrum_encoder = stage1_model.spectrum_encoder
         self.encoder = stage1_model.encoder
         self.word_embedding = stage1_model.word_embedding
