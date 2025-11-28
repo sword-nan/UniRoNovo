@@ -351,6 +351,7 @@ def calculate_dataset_metrics(dir_path: Path, tokenizer: PTMPeptideTokenizer, be
         row.append(pep_recall)
         df.loc[len(df)] = row
     
+    df.sort_values(by="species")
     row = []
     for column in df.columns:
         if column == "species":
