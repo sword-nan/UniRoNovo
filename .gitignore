@@ -9,3 +9,4 @@ outputs/**
 *.out
 **/test.py
 *.log
+*.sh

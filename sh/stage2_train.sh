@@ -1,1 +1,0 @@
-python main.py --module stage2 --choice train --config /ai/share/workspace/pengxiong/mass2Stage/yamls/stage2.yaml
