@@ -145,6 +145,7 @@ def train(config_path: str):
     config = Config(config_path)
     trainer_config = train_configs.TrainerConfig(**config["trainer"])
     checkpoint_path = trainer_config.checkpoint_path
+    mode = trainer_config.mode
     if checkpoint_path is not None:
         module = Stage2.load_from_checkpoint(
             trainer_config.checkpoint_path,
@@ -154,6 +155,7 @@ def train(config_path: str):
         trainer_config = module.trainer_config
         if trainer_config.checkpoint_path is None:
             trainer_config.checkpoint_path = checkpoint_path
+            trainer_config.mode = mode
     else:
         module = Stage2(config.dict())
     
