@@ -11,6 +11,8 @@ def lazy_import_module(module: str):
         importlib.import_module("mass2stage.module.stage1")
     elif module.startswith("stage2"):
         importlib.import_module("mass2stage.module.stage2")
+    elif module.startswith("unideid"):
+        importlib.import_module("mass2stage.module.unideid")
     else:
         raise ValueError(f"Unknown Module {module}")
 
