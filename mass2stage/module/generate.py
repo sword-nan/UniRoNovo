@@ -616,9 +616,10 @@ def beam_search_direct(
                     spectra[..., 1],
                     spectra_mask
                 )
+                spectra_hidden_states = module.mlp(spectrum_outputs.last_hidden_states)
                 enc_out = module.encode_aligned_spectrum(
                     spectra[..., 0],
-                    spectrum_outputs.last_hidden_states,
+                    spectra_hidden_states,
                     spectra_mask,
                     model_configs.EncoderOutputConfig(
                         return_cache=True,
