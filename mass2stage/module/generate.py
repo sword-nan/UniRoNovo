@@ -9,6 +9,7 @@ from tqdm import tqdm
 from mass2stage.data.dataloaders import DeNovoDataLoaderModule
 from mass2stage.config.predict import BeamSearchConfig
 from mass2stage.module.stage2 import Stage2
+from mass2stage.module.unideid import UniDeID
 from mass2stage.tokenizer.peptide import PTMPeptideTokenizer, SOS, PAD, H2O, ISOTOPE, PROTON
 import mass2stage.config.model as model_configs
 
@@ -290,7 +291,7 @@ def _prepare_state(
         ),
     )
 
-def _decode_step(module: Stage2, tokens_last, src_len, spectra_mask, cache, dtype):
+def _decode_step(module: Stage2 | UniDeID, tokens_last, src_len, spectra_mask, cache, dtype):
     hidden_states = module.word_embedding(tokens_last).to(dtype)
     decoder_outputs = module.encoder.decode(
         hidden_states,
@@ -302,7 +303,11 @@ def _decode_step(module: Stage2, tokens_last, src_len, spectra_mask, cache, dtyp
             return_hidden_states=False
         ),
     )
-    logits = module.head(decoder_outputs.last_hidden_states)[:, -1, :].float()
+    if isinstance(module, Stage2):
+        logits = module.head(decoder_outputs.last_hidden_states)[:, -1, :].float()
+    else:
+        logits = module.denovo_head(decoder_outputs.last_hidden_states)[:, -1, :].float()
+    
     return F.log_softmax(logits, dim=-1), decoder_outputs.cache
 
 def _apply_quality_control(
@@ -564,7 +569,7 @@ def update_state(
 
 @torch.no_grad()
 def beam_search_direct(
-    module: Stage2,
+    module: Stage2 | UniDeID,
     data_module: DeNovoDataLoaderModule,
     device: str,
     desc: str,
@@ -595,16 +600,32 @@ def beam_search_direct(
                 S=beamsearch_config.num_beams
             )
             spectra_mask = spectra_mask.to(device)
-            
-            enc_out = module.encode_spectrum(
-                spectra[..., 0],
-                spectra[..., 1],
-                spectra_mask,
-                model_configs.EncoderOutputConfig(
-                    return_cache=True,
-                    return_hidden_states=False
-                ),
+            if isinstance(module, Stage2):
+                enc_out = module.encode_spectrum(
+                    spectra[..., 0],
+                    spectra[..., 1],
+                    spectra_mask,
+                    model_configs.EncoderOutputConfig(
+                        return_cache=True,
+                        return_hidden_states=False
+                    ),
+                )
+            else:
+                spectrum_outputs = module.encode_spectrum(
+                    spectra[..., 0],
+                    spectra[..., 1],
+                    spectra_mask
+                )
+                enc_out = module.encode_aligned_spectrum(
+                    spectra[..., 0],
+                    spectrum_outputs.last_hidden_states,
+                    spectra_mask,
+                    model_configs.EncoderOutputConfig(
+                        return_cache=True,
+                        return_hidden_states=False
+                )
             )
+            
             src_len = enc_out.cache.past_length
 
             # 状态信息
