@@ -47,12 +47,10 @@ def recover_hidden_states(hidden_states: torch.Tensor):
 
 def _apply_rotary_pos_emb(hidden_states: torch.Tensor, sinusoidal_pos: tuple[torch.Tensor, torch.Tensor]):
     cos_emb, sin_emb = sinusoidal_pos
-    # print(f"apply rotary pos emb: hidden_states.dtype, cos_emb.dtype, sin_emb.dtype: {hidden_states.dtype}, {cos_emb.dtype}, {sin_emb.dtype}")
     front, behind = hidden_states.chunk(2, dim=-1)
     if cos_emb.dim() == 3:
         cos_emb = cos_emb[:, None, :, :]
         sin_emb = sin_emb[:, None, :, :]
-    # print(f"apply rotary pos emb: front.dtype, behind.dtype: {front.dtype}, {behind.dtype}")
     rotated_front = front * cos_emb - behind * sin_emb
     # [batch_size, n_head, seq_len, d // 2]
     rotated_behind = behind * cos_emb + front * sin_emb
@@ -91,9 +89,7 @@ class FloatEncoder(nn.Module):
     def get_cos_sin_emb(self, positions: torch.Tensor):
         if positions.dim() == 2:
             positions = positions.unsqueeze(-1)
-        # print(f"FloatEncoder: positions.dtype: {positions.dtype}")
         outputs = self.w * positions
-        # print(f"FloatEncoder: outputs.dtype: {outputs.dtype}")
         return outputs.cos(), outputs.sin()
 
     def forward(self, x: torch.Tensor):
@@ -105,7 +101,6 @@ class FloatEncoder(nn.Module):
         """
         x = x[:, :, None]
         cos_emb, sin_emb = self.get_cos_sin_emb(x)
-        # print(f"FloatEncoder: cos_emb.dtype, sin_emb.dtype: {cos_emb.dtype}, {sin_emb.dtype}")
         return torch.cat([sin_emb, cos_emb], dim=-1)
 
 class WordEmbeddings(nn.Module):
@@ -162,19 +157,15 @@ class SelfAttention(nn.Module):
         q = self.query(hidden_states)
         k = self.key(hidden_states)
         v = self.value(hidden_states)
-        # print(f"linear: q.dtype, k.dtype, v.dtype: {q.dtype}, {k.dtype}, {v.dtype}")
         q = prepare_for_scores(q, self.n_head, self.d_head)
         k = prepare_for_scores(k, self.n_head, self.d_head)
         v = prepare_for_scores(v, self.n_head, self.d_head)
-        # print(f"prepare_for_scores: q.dtype, k.dtype, v.dtype: {q.dtype}, {k.dtype}, {v.dtype}")
         q = _apply_rotary_pos_emb(q, pos_emb)
         k = _apply_rotary_pos_emb(k, pos_emb)
-        # print(f"_apply_rotary_pos_emb: q.dtype, k.dtype: {q.dtype}, {k.dtype}")
         if past_key_value is not None:
             k = torch.cat([past_key_value.key, k], dim=2)
             v = torch.cat([past_key_value.value, v], dim=2)
         
-        # print(f"apply kv cache: k.dtype, v.dtype: {k.dtype}, {v.dtype}")
         if attention_mask is not None:
             if attention_mask.dim() == 2:
                 attention_mask = attention_mask[:, None, None, :]
@@ -195,6 +186,117 @@ class SelfAttention(nn.Module):
                 value=v,
             ) if cache_return_config.return_cache else None
         )
+
+class CausalSelfAttention(nn.Module):
+    def __init__(
+        self,
+        hidden_size: int,
+        n_head: int,
+        dropout: float
+    ):
+        super().__init__()
+        if hidden_size % n_head != 0:
+            raise ValueError(f"hidden_size must be divisible by n_head, but got {hidden_size} and {n_head}")
+
+        self.query = nn.Linear(hidden_size, hidden_size)
+        self.key = nn.Linear(hidden_size, hidden_size)
+        self.value = nn.Linear(hidden_size, hidden_size)
+        self.dropout = dropout
+        self.n_head = n_head
+        self.hidden_size = hidden_size
+        self.d_head = hidden_size // n_head
+
+    def forward(
+        self,
+        hidden_states: torch.Tensor,
+        pos_emb: tuple[torch.Tensor, torch.Tensor],
+        past_key_value: Optional[model_configs.KVCache]=None,
+        cache_return_config: model_configs.EncoderOutputConfig=model_configs.default_output_config
+    ):
+        """
+            hidden_states: [batch, seq_len, hidden_size] 隐层状态
+            attention_mask: [batch, seq_len] 注意力掩码,  True 表示可见, False 表示遮掩
+            past_key_value: Key/Value Cache, 用于缓存之前的 Key/Value 状态, 避免重复计算
+        """
+        q = self.query(hidden_states)
+        k = self.key(hidden_states)
+        v = self.value(hidden_states)
+        q = prepare_for_scores(q, self.n_head, self.d_head)
+        k = prepare_for_scores(k, self.n_head, self.d_head)
+        v = prepare_for_scores(v, self.n_head, self.d_head)
+        q = _apply_rotary_pos_emb(q, pos_emb)
+        k = _apply_rotary_pos_emb(k, pos_emb)
+        if past_key_value is not None:
+            k = torch.cat([past_key_value.key, k], dim=2)
+            v = torch.cat([past_key_value.value, v], dim=2)
+        
+        atten_output = F.scaled_dot_product_attention(
+            q, k, v,
+            is_causal=True,
+            dropout_p=self.dropout if self.training else 0.0
+        )
+        atten_output = recover_hidden_states(atten_output)
+
+        return model_configs.AttentionOutput(
+            atten_output=atten_output,
+            past_key_value=model_configs.KVCache(
+                key=k,
+                value=v,
+            ) if cache_return_config.return_cache else None
+        )
+
+class CrossAttention(nn.Module):
+    def __init__(
+        self,
+        hidden_size: int,
+        mem_hidden_size: int,
+        n_head: int,
+        dropout: float
+    ):
+        super().__init__()
+        if hidden_size % n_head != 0:
+            raise ValueError(f"hidden_size must be divisible by n_head, but got {hidden_size} and {n_head}")
+
+        self.query = nn.Linear(hidden_size, hidden_size)
+        self.key = nn.Linear(mem_hidden_size, hidden_size)
+        self.value = nn.Linear(mem_hidden_size, hidden_size)
+        self.dropout = dropout
+        self.n_head = n_head
+        self.hidden_size = hidden_size
+        self.d_head = hidden_size // n_head
+
+    def forward(
+        self,
+        hidden_states: torch.Tensor,
+        mem_hidden_states: torch.Tensor,
+        mem_attention_mask: Optional[torch.BoolTensor]=None,
+    ):
+        """
+            hidden_states: [batch, seq_len, hidden_size] 隐层状态
+            attention_mask: [batch, seq_len] 注意力掩码,  True 表示可见, False 表示遮掩
+            past_key_value: Key/Value Cache, 用于缓存之前的 Key/Value 状态, 避免重复计算
+        """
+        q = self.query(hidden_states)
+        k = self.key(mem_hidden_states)
+        v = self.value(mem_hidden_states)
+        q = prepare_for_scores(q, self.n_head, self.d_head)
+        k = prepare_for_scores(k, self.n_head, self.d_head)
+        v = prepare_for_scores(v, self.n_head, self.d_head)
+
+        if mem_attention_mask is not None:
+            if mem_attention_mask.dim() == 2:
+                mem_attention_mask = mem_attention_mask[:, None, None, :]
+            elif mem_attention_mask.dim() == 3:
+                mem_attention_mask = mem_attention_mask[:, None, :, :]
+        
+        atten_output = F.scaled_dot_product_attention(
+            q, k, v,
+            attn_mask=mem_attention_mask,
+            dropout_p=self.dropout if self.training else 0.0
+        )
+        atten_output = recover_hidden_states(atten_output)
+
+        return model_configs.AttentionOutput(atten_output=atten_output)
 
 class SelfOutput(nn.Module):
     def __init__(
@@ -222,21 +324,40 @@ class Attention(nn.Module):
         hidden_size: int,
         n_head: int,
         dropout: float,
-        post_norm: bool=True,
+        is_causal: bool=False,
+        mem_hidden_size: Optional[int]=None,
+        post_norm: bool=True
     ):
         super().__init__()
+        self.is_cross_attention = mem_hidden_size is not None
+        self.is_causal = is_causal
         self.norm = nn.RMSNorm(hidden_size)
         if post_norm:
             self.norm = nn.Identity()
-        
+
         self.attention = SelfAttention(
-            hidden_size, 
+            hidden_size,
             n_head,
             dropout
         )
+
+        if is_causal:
+            self.attention = CausalSelfAttention(
+                hidden_size,
+                n_head,
+                dropout
+            )
+        
+        if self.is_cross_attention:
+            self.attention = CrossAttention(
+                hidden_size,
+                mem_hidden_size,
+                n_head,
+                dropout
+            )
         
         self.output = SelfOutput(
-            hidden_size, 
+            hidden_size,
             dropout,
             post_norm
         )
@@ -244,19 +365,36 @@ class Attention(nn.Module):
     def forward(
         self,
         hidden_states: torch.Tensor,
-        pos_emb: tuple[torch.Tensor, torch.Tensor],
+        pos_emb: tuple[torch.Tensor, torch.Tensor]=None,
+        mem_hidden_states: Optional[torch.FloatTensor]=None,
+        mem_attention_mask: Optional[torch.BoolTensor]=None,
         attention_mask: Optional[torch.BoolTensor]=None,
         past_key_value: Optional[model_configs.KVCache]=None,
         cache_return_config: model_configs.EncoderOutputConfig=model_configs.default_output_config
     ):
         hidden_states = self.norm(hidden_states)
-        attention_outputs: model_configs.AttentionOutput = self.attention(
-            hidden_states=hidden_states,
-            pos_emb=pos_emb,
-            attention_mask=attention_mask,
-            past_key_value=past_key_value,
-            cache_return_config=cache_return_config
-        )
+        if self.is_cross_attention:
+            attention_outputs: model_configs.AttentionOutput = self.attention(
+                hidden_states=hidden_states,
+                mem_hidden_states=mem_hidden_states,
+                mem_attention_mask=mem_attention_mask
+            )
+        else:
+            if self.is_causal:
+                attention_outputs: model_configs.AttentionOutput = self.attention(
+                    hidden_states=hidden_states,
+                    pos_emb=pos_emb,
+                    past_key_value=past_key_value,
+                    cache_return_config=cache_return_config
+                )
+            else:
+                attention_outputs: model_configs.AttentionOutput = self.attention(
+                    hidden_states=hidden_states,
+                    pos_emb=pos_emb,
+                    attention_mask=attention_mask,
+                    past_key_value=past_key_value,
+                    cache_return_config=cache_return_config
+                )
         
         output = attention_outputs.atten_output
         output = self.output(output, hidden_states)
@@ -343,17 +481,27 @@ class Layer(nn.Module):
         hidden_size: int,
         intermediate_size: int,
         dropout: float,
+        is_causal: bool=False,
+        mem_hidden_size: Optional[int]=None,
         activation: Literal["relu", "selu", "gelu", "silu", "swilu"]="swilu",
         post_norm: bool=True
     ):
         super().__init__()
-
         self.self_attention = Attention(
             hidden_size,
             n_head,
             dropout,
+            is_causal=is_causal,
             post_norm=post_norm
         )
+        self.has_cross_attention = mem_hidden_size is not None
+        if self.has_cross_attention:
+            self.cross_attention = Attention(
+                hidden_size,
+                n_head,
+                dropout,
+                mem_hidden_size=mem_hidden_size
+            )
 
         self.ffn = FFN(
             hidden_size,
@@ -367,18 +515,29 @@ class Layer(nn.Module):
         self,
         hidden_states: torch.Tensor,
         pos_emb: tuple[torch.Tensor, torch.Tensor],
+        mem_hidden_states: Optional[torch.FloatTensor]=None,
         attention_mask: Optional[torch.BoolTensor]=None,
+        mem_attention_mask: Optional[torch.BoolTensor]=None,
         past_key_value: Optional[model_configs.KVCache]=None,
         cache_return_config: model_configs.EncoderOutputConfig=model_configs.default_output_config
     ):
         self_attention_outputs: model_configs.AttentionOutput = self.self_attention(
-            hidden_states,
-            pos_emb,
-            attention_mask,
-            past_key_value,
-            cache_return_config
+            hidden_states=hidden_states,
+            pos_emb=pos_emb,
+            attention_mask=attention_mask,
+            past_key_value=past_key_value,
+            cache_return_config=cache_return_config
         )
-        hidden_states = self.ffn(self_attention_outputs.atten_output)
+        hidden_states = self_attention_outputs.atten_output
+        if self.has_cross_attention:
+            cross_attention_outputs: model_configs.AttentionOutput = self.cross_attention(
+                hidden_states=self_attention_outputs.atten_output,
+                mem_hidden_states=mem_hidden_states,
+                mem_attention_mask=mem_attention_mask
+            )
+            hidden_states = cross_attention_outputs.atten_output
+        
+        hidden_states = self.ffn(hidden_states)
         
         return model_configs.LayerOutput(
             last_hidden_states=hidden_states,
@@ -393,6 +552,8 @@ class Encoder(nn.Module):
         hidden_size: int,
         intermediate_size: int,
         dropout: float,
+        is_causal: bool=False,
+        mem_hidden_size: Optional[int]=None,
         activation: Literal["relu", "selu", "gelu", "silu", "swilu"]="swilu",
         post_norm: bool=True
     ):
@@ -409,6 +570,8 @@ class Encoder(nn.Module):
                 hidden_size=hidden_size,
                 intermediate_size=intermediate_size,
                 dropout=dropout,
+                mem_hidden_size=mem_hidden_size,
+                is_causal=is_causal,
                 activation=activation,
                 post_norm=post_norm
             ) for _ in range(n_layer)
@@ -422,7 +585,9 @@ class Encoder(nn.Module):
         self,
         hidden_states: torch.Tensor,
         pos_emb: torch.Tensor,
+        mem_hidden_states: Optional[torch.Tensor]=None,
         attention_mask: Optional[torch.Tensor]=None,
+        mem_attention_mask: Optional[torch.BoolTensor]=None,
         cache: Optional[model_configs.Cache]=None,
         cache_return_config: model_configs.EncoderOutputConfig=model_configs.default_output_config,
     ):
@@ -432,7 +597,9 @@ class Encoder(nn.Module):
             layer_outputs: model_configs.LayerOutput = layer(
                 hidden_states=hidden_states,
                 pos_emb=pos_emb,
+                mem_hidden_states=mem_hidden_states,
                 attention_mask=attention_mask,
+                mem_attention_mask=mem_attention_mask,
                 past_key_value=cache.kv_cache[idx] if cache is not None else None,
                 cache_return_config=cache_return_config
             )
@@ -444,82 +611,17 @@ class Encoder(nn.Module):
         
         return hidden_states, all_hidden_states, key_values_cache
 
-    @classmethod
-    def generate_mask(
-        cls,
-        device,
-        input_shape: torch.Size,
-        src_len: int=0,
-        attention_mask: Optional[torch.Tensor]=None,
-        past_key_values_length: int=0,
-    ):
-        """
-            src_len 表示 cache 中 src 的数据长度
-        """
-        assert past_key_values_length >= src_len, f""
-        batch_size, tgt_len = input_shape
-        total_len = past_key_values_length + tgt_len
-        generated_len = total_len - src_len - tgt_len
-        
-        if attention_mask is None:
-            attention_mask = torch.ones((batch_size, tgt_len, src_len), dtype=torch.bool).to(device)
-        else:
-            assert attention_mask.shape[1] == src_len, f""
-            attention_mask = attention_mask.unsqueeze(1).repeat(1, tgt_len, 1)
-        
-        middle_mask = torch.ones((batch_size, tgt_len, generated_len), dtype=torch.bool).to(device)
-        causal_mask = torch.ones(
-            (tgt_len, tgt_len),
-            dtype=torch.bool
-        ).to(device)
-        causal_mask = torch.tril(causal_mask, diagonal=0)
-        causal_mask = causal_mask.repeat(batch_size, 1, 1)
-        mask = torch.concat([attention_mask, middle_mask, causal_mask], dim=2)
-        return mask
-
-    def encode(
+    def forward(
         self,
         hidden_states: torch.Tensor,
-        pos_emb: tuple[torch.Tensor, torch.Tensor],
-        attention_mask: Optional[torch.BoolTensor] = None,
-        cache_return_config: model_configs.EncoderOutputConfig=model_configs.default_output_config
-    ):
-        batch_size = hidden_states.shape[0]
-        device = hidden_states.device
-        hidden_states, all_hidden_states, key_values_cache = self._forward_layers(
-            hidden_states,
-            pos_emb,
-            attention_mask if attention_mask is not None else None,
-            cache_return_config=cache_return_config
-        )
-
-        return model_configs.EncoderOutput(
-            last_hidden_states=hidden_states,
-            hidden_states=all_hidden_states if cache_return_config.return_hidden_states else None,
-            cache=model_configs.Cache(
-                kv_cache=key_values_cache,
-                cache_positions=torch.zeros(batch_size, dtype=torch.long).to(device)
-            ) if cache_return_config.return_cache else None
-        )
-
-    def decode(
-        self,
-        hidden_states: torch.Tensor,
-        src_len: int=0,
-        attention_mask: Optional[torch.Tensor]=None,
+        mem_hidden_states: Optional[torch.Tensor]=None,
+        attention_mask: Optional[torch.BoolTensor]=None,
+        mem_attention_mask: Optional[torch.BoolTensor]=None,
         cache: Optional[model_configs.Cache]=None,
         cache_return_config: model_configs.EncoderOutputConfig=model_configs.default_output_config
     ):
         batch_size, seq_len = hidden_states.shape[:2]
         device = hidden_states.device
-
-        mask = self.generate_mask(
-            device=device,
-            input_shape=hidden_states.shape[:2],
-            src_len=src_len,
-            attention_mask=attention_mask,
-            past_key_values_length=cache.past_length if cache is not None else 0
-        )
         # --- 位置编码 ---
         if cache is not None and cache.cache_positions is not None:
             start_positions = cache.cache_positions  # (batch_size,)
@@ -534,7 +636,9 @@ class Encoder(nn.Module):
         hidden_states, all_hidden_states, key_values_cache = self._forward_layers(
             hidden_states,
             pos_emb,
-            mask,
+            mem_hidden_states,
+            attention_mask,
+            mem_attention_mask,
             cache,
             cache_return_config
         )
@@ -546,47 +650,6 @@ class Encoder(nn.Module):
                 kv_cache=key_values_cache,
                 cache_positions=start_positions + seq_len
             ) if cache_return_config.return_cache else None
-        )
-
-    def full_forward(
-        self,
-        hidden_states: torch.Tensor,
-        positions: torch.Tensor,
-        pos_emb: tuple[torch.Tensor, torch.Tensor],
-        attention_mask: Optional[torch.Tensor]=None,
-        cache_return_config: model_configs.EncoderOutputConfig=model_configs.default_output_config
-    ):
-        hidden_states, all_hidden_states, key_values_cache = self._forward_layers(
-            hidden_states,
-            pos_emb,
-            attention_mask,
-            None,
-            cache_return_config
-        )
-
-        return model_configs.EncoderOutput(
-            last_hidden_states=hidden_states,
-            hidden_states=all_hidden_states if cache_return_config.return_hidden_states else None,
-            cache=model_configs.Cache(
-                kv_cache=key_values_cache,
-                cache_positions=positions[:, -1] + 1
-            ) if cache_return_config.return_cache else None
-        )
-
-    def forward(
-        self,
-        hidden_states: torch.Tensor,
-        src_len: int=0,
-        attention_mask: Optional[torch.Tensor]=None,
-        cache: Optional[model_configs.Cache]=None,
-        cache_return_config: model_configs.EncoderOutputConfig=model_configs.default_output_config
-    ):
-        return self.decode(
-            hidden_states,
-            src_len,
-            attention_mask,
-            cache,
-            cache_return_config
         )
 
 class LMHead(nn.Module):
