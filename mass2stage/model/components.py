@@ -120,13 +120,20 @@ class WordEmbeddings(nn.Module):
         self.embedding = nn.Embedding(vocab_size, hidden_size, padding_idx=pad_token_id)
         self.norm = nn.RMSNorm(hidden_size)
         self.dropout = nn.Dropout(dropout)
+        self.position_embedding = FloatEncoder(
+            hidden_size,
+            1,
+            1,
+            10000
+        )
     
-    def forward(self, input_ids: torch.LongTensor):
+    def forward(self, input_ids: torch.LongTensor, positions: torch.LongTensor):
         embeds = self.embedding(input_ids)
         embeds = self.norm(embeds)
         embeds = self.dropout(embeds)
-        return embeds
-
+        pos_emb = self.position_embedding(positions)
+        return embeds + pos_emb
+    
 class SelfAttention(nn.Module):
     def __init__(
         self,
@@ -149,7 +156,7 @@ class SelfAttention(nn.Module):
     def forward(
         self,
         hidden_states: torch.Tensor,
-        pos_emb: tuple[torch.Tensor, torch.Tensor],
+        # pos_emb: tuple[torch.Tensor, torch.Tensor],
         attention_mask: Optional[torch.BoolTensor]=None,
         past_key_value: Optional[model_configs.KVCache]=None,
         cache_return_config: model_configs.EncoderOutputConfig=model_configs.default_output_config
@@ -167,8 +174,8 @@ class SelfAttention(nn.Module):
         k = prepare_for_scores(k, self.n_head, self.d_head)
         v = prepare_for_scores(v, self.n_head, self.d_head)
         # print(f"prepare_for_scores: q.dtype, k.dtype, v.dtype: {q.dtype}, {k.dtype}, {v.dtype}")
-        q = _apply_rotary_pos_emb(q, pos_emb)
-        k = _apply_rotary_pos_emb(k, pos_emb)
+        # q = _apply_rotary_pos_emb(q, pos_emb)
+        # k = _apply_rotary_pos_emb(k, pos_emb)
         # print(f"_apply_rotary_pos_emb: q.dtype, k.dtype: {q.dtype}, {k.dtype}")
         if past_key_value is not None:
             k = torch.cat([past_key_value.key, k], dim=2)
@@ -244,7 +251,7 @@ class Attention(nn.Module):
     def forward(
         self,
         hidden_states: torch.Tensor,
-        pos_emb: tuple[torch.Tensor, torch.Tensor],
+        # pos_emb: tuple[torch.Tensor, torch.Tensor],
         attention_mask: Optional[torch.BoolTensor]=None,
         past_key_value: Optional[model_configs.KVCache]=None,
         cache_return_config: model_configs.EncoderOutputConfig=model_configs.default_output_config
@@ -252,7 +259,7 @@ class Attention(nn.Module):
         hidden_states = self.norm(hidden_states)
         attention_outputs: model_configs.AttentionOutput = self.attention(
             hidden_states=hidden_states,
-            pos_emb=pos_emb,
+            # pos_emb=pos_emb,
             attention_mask=attention_mask,
             past_key_value=past_key_value,
             cache_return_config=cache_return_config
@@ -366,14 +373,14 @@ class Layer(nn.Module):
     def forward(
         self,
         hidden_states: torch.Tensor,
-        pos_emb: tuple[torch.Tensor, torch.Tensor],
+        # pos_emb: tuple[torch.Tensor, torch.Tensor],
         attention_mask: Optional[torch.BoolTensor]=None,
         past_key_value: Optional[model_configs.KVCache]=None,
         cache_return_config: model_configs.EncoderOutputConfig=model_configs.default_output_config
     ):
         self_attention_outputs: model_configs.AttentionOutput = self.self_attention(
             hidden_states,
-            pos_emb,
+            # pos_emb,
             attention_mask,
             past_key_value,
             cache_return_config
@@ -421,7 +428,7 @@ class Encoder(nn.Module):
     def _forward_layers(
         self,
         hidden_states: torch.Tensor,
-        pos_emb: torch.Tensor,
+        # pos_emb: torch.Tensor,
         attention_mask: Optional[torch.Tensor]=None,
         cache: Optional[model_configs.Cache]=None,
         cache_return_config: model_configs.EncoderOutputConfig=model_configs.default_output_config,
@@ -431,7 +438,7 @@ class Encoder(nn.Module):
         for idx, layer in enumerate(self.layers):
             layer_outputs: model_configs.LayerOutput = layer(
                 hidden_states=hidden_states,
-                pos_emb=pos_emb,
+                # pos_emb=pos_emb,
                 attention_mask=attention_mask,
                 past_key_value=cache.kv_cache[idx] if cache is not None else None,
                 cache_return_config=cache_return_config
@@ -480,7 +487,7 @@ class Encoder(nn.Module):
     def encode(
         self,
         hidden_states: torch.Tensor,
-        pos_emb: tuple[torch.Tensor, torch.Tensor],
+        # pos_emb: tuple[torch.Tensor, torch.Tensor],
         attention_mask: Optional[torch.BoolTensor] = None,
         cache_return_config: model_configs.EncoderOutputConfig=model_configs.default_output_config
     ):
@@ -488,7 +495,7 @@ class Encoder(nn.Module):
         device = hidden_states.device
         hidden_states, all_hidden_states, key_values_cache = self._forward_layers(
             hidden_states,
-            pos_emb,
+            # pos_emb,
             attention_mask if attention_mask is not None else None,
             cache_return_config=cache_return_config
         )
@@ -527,13 +534,13 @@ class Encoder(nn.Module):
             past_length = cache.past_length if cache is not None else 0
             start_positions = torch.full((batch_size,), past_length, device=device, dtype=torch.long)
 
-        arange = torch.arange(seq_len, device=device)
-        positions = start_positions[:, None] + arange[None, :]   # (batch_size, seq_len)
-        pos_emb = self.rope.get_cos_sin_emb(positions)
+        # arange = torch.arange(seq_len, device=device)
+        # positions = start_positions[:, None] + arange[None, :]   # (batch_size, seq_len)
+        # pos_emb = self.rope.get_cos_sin_emb(positions)
 
         hidden_states, all_hidden_states, key_values_cache = self._forward_layers(
             hidden_states,
-            pos_emb,
+            # pos_emb,
             mask,
             cache,
             cache_return_config
@@ -552,13 +559,13 @@ class Encoder(nn.Module):
         self,
         hidden_states: torch.Tensor,
         positions: torch.Tensor,
-        pos_emb: tuple[torch.Tensor, torch.Tensor],
+        # pos_emb: tuple[torch.Tensor, torch.Tensor],
         attention_mask: Optional[torch.Tensor]=None,
         cache_return_config: model_configs.EncoderOutputConfig=model_configs.default_output_config
     ):
         hidden_states, all_hidden_states, key_values_cache = self._forward_layers(
             hidden_states,
-            pos_emb,
+            # pos_emb,
             attention_mask,
             None,
             cache_return_config

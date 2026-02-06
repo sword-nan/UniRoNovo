@@ -16,21 +16,19 @@ class PeakEncoder(nn.Module):
     ):
         super().__init__()
         self.mz_encoder = FloatEncoder(
-            hidden_size // 2,
+            hidden_size,
             lambda_min=lambda_min,
             lambda_max=lambda_max
         )
-        self.int_encoder = FloatEncoder(
-            hidden_size - hidden_size // 2,
-            lambda_min=1e-6,
-            lambda_max=1
-        )
+        self.int_encoder = nn.Linear(1, hidden_size)
 
     def forward(self, mz: torch.FloatTensor, intensity: torch.FloatTensor):
         encoded_mz = self.mz_encoder(mz)
+        if intensity.dim() == 2:
+            intensity = intensity.unsqueeze(-1)
         encoded_intensity = self.int_encoder(intensity)
-        encoded = torch.cat([encoded_mz, encoded_intensity], dim=-1)
-        return encoded
+        hidden_states = encoded_mz + encoded_intensity
+        return hidden_states
 
 class MultiFeedForwardModule(nn.Module):
     def __init__(
@@ -83,8 +81,7 @@ class SpectrumEncoder(nn.Module):
         lambda_max: float=math.pow(10, 4)
     ):
         super().__init__()
-        self.precursor_encoder = FloatEncoder(hidden_size)
-        self.precursor_projection = MultiFeedForwardModule(
+        self.projection = MultiFeedForwardModule(
             input_size=hidden_size,
             hidden_size=intermediate_size,
             output_size=hidden_size,
@@ -98,12 +95,6 @@ class SpectrumEncoder(nn.Module):
             lambda_min,
             lambda_max
         )
-        self.rope = FloatEncoder(
-            hidden_size // n_head,
-            scale=1,
-            lambda_min=lambda_min,
-            lambda_max=lambda_max
-        )
         self.layers = nn.ModuleList(
             [Layer(
                 n_head=n_head,
@@ -116,29 +107,18 @@ class SpectrumEncoder(nn.Module):
         )
     
     def forward(
-        self, 
+        self,
         mz: torch.FloatTensor, 
         intensity: torch.FloatTensor, 
         attention_mask: Optional[torch.BoolTensor]=None
     ):
-        device = mz.device
-        batch_size = mz.shape[0]
-        peak = self.peak_encoder(
-            mz=mz[:, 1:],
-            intensity=intensity[:, 1:]
-        )
-        precursor = self.precursor_encoder(mz[:, [0]])
-        precursor = self.precursor_projection(precursor)
-
-        spectrum = torch.concat([precursor, peak], dim=1)
-        precursor_positions = torch.zeros(batch_size, 1, device=device)
-        positions = torch.concat([precursor_positions, mz[:, 1:]], dim=1)
-        pos_emb = self.rope.get_cos_sin_emb(positions)
-        hidden_states = spectrum
+        peak_hidden_states = self.peak_encoder(mz, intensity)
+        peak_hidden_states = self.projection(peak_hidden_states)
+        hidden_states = peak_hidden_states
         for layer in self.layers:
             layer_outputs: model_configs.LayerOutput = layer(
                 hidden_states=hidden_states,
-                pos_emb=pos_emb,
+                # pos_emb=pos_emb,
                 attention_mask=attention_mask,
                 past_key_value=None,
                 cache_return_config=model_configs.EncoderOutputConfig(

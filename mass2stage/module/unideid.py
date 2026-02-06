@@ -106,12 +106,6 @@ class UniDeID(BaseModule, MixIn):
     
     def init_model(self):
         self.spectrum_encoder = SpectrumEncoder(**self.model_config["spectrum"])
-        self.mz_rope = FloatEncoder(
-            self.model_config["share"]["hidden_size"] // self.model_config["share"]["n_head"],
-            scale=1,
-            lambda_min=self.model_config["spectrum"]["lambda_min"],
-            lambda_max=self.model_config["spectrum"]["lambda_max"]
-        )
         self.mlp = nn.Linear(
             self.model_config["spectrum"]["hidden_size"],
             self.model_config["peptide"]["hidden_size"]
@@ -148,14 +142,14 @@ class UniDeID(BaseModule, MixIn):
         spectrum_mask: torch.BoolTensor,
         cache_return_config: model_configs.EncoderOutputConfig
     ):
-        batch_size = mz.shape[0]
-        device = mz.device
-        precursor_positions = torch.zeros(batch_size, 1, device=device)
-        positions = torch.concat([precursor_positions, mz[:, 1:]], dim=1)
-        pos_emb = self.spectrum_encoder.rope.get_cos_sin_emb(positions)
+        # batch_size = mz.shape[0]
+        # device = mz.device
+        # precursor_positions = torch.zeros(batch_size, 1, device=device)
+        # positions = torch.concat([precursor_positions, mz[:, 1:]], dim=1)
+        # pos_emb = self.spectrum_encoder.rope.get_cos_sin_emb(positions)
         output: model_configs.EncoderOutput = self.encoder.encode(
             hidden_states,
-            pos_emb,
+            # pos_emb,
             spectrum_mask,
             cache_return_config
         )
@@ -204,7 +198,8 @@ class UniDeID(BaseModule, MixIn):
         spectrum_repr = F.normalize(spectrum_repr, dim=-1)
         rows = torch.arange(peptide_mask.shape[0])
         cols = torch.sum(peptide_mask, dim=1) - 1
-        hidden_states = self.word_embedding(peptide_token)
+        positions = torch.arange(peptide_token.shape[1], device=peptide_token.device).unsqueeze(0)
+        hidden_states = self.word_embedding(peptide_token, positions)
         peptide_outputs = self.encoder_peptide(
             hidden_states,
             model_configs.EncoderOutputConfig(
@@ -319,7 +314,8 @@ class UniDeID(BaseModule, MixIn):
                 return_hidden_states=False
             )
         )
-        hidden_states = self.word_embedding(peptide_token[:, :-1])
+        positions = torch.arange(peptide_token.shape[1] - 1, device=peptide_token.device).unsqueeze(0)
+        hidden_states = self.word_embedding(peptide_token[:, :-1], positions)
         decoder_outputs = self.encoder.decode(
             hidden_states,
             spectra_outputs.cache.past_length,

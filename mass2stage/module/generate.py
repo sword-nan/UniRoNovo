@@ -291,8 +291,14 @@ def _prepare_state(
         ),
     )
 
-def _decode_step(module: Stage2 | UniDeID, tokens_last, src_len, spectra_mask, cache, dtype):
-    hidden_states = module.word_embedding(tokens_last).to(dtype)
+def _decode_step(module: Stage2 | UniDeID, tokens_last, src_len, spectra_mask, cache: model_configs.Cache, dtype):
+    if isinstance(module, UniDeID):
+        positions = cache.cache_positions
+        if positions.dim() == 1:
+            positions = positions.unsqueeze(-1)
+        hidden_states = module.word_embedding(tokens_last, positions).to(dtype)
+    else:
+        hidden_states = module.word_embedding(tokens_last).to(dtype)
     decoder_outputs = module.encoder.decode(
         hidden_states,
         src_len,
