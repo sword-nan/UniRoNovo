@@ -1,3 +1,4 @@
+import time
 from typing import Optional
 from pathlib import Path
 from dataclasses import asdict
@@ -47,9 +48,9 @@ def predict(config: Config, device: str, save_dir: str | Path):
 
     logger.info(f"Loading the checkpoint {config['ckpt_path']} to {device}.")
     module = init_module(config["ckpt_path"], device)
-    
     logger.info(f"Start to predict {config['name']} datasets with beam search.")
     logger.info(f"Beam search config: {asdict(beamsearch_config)}")
+    start = time.time()
     results = beam_search_direct(
         module,
         data_module,
@@ -57,7 +58,8 @@ def predict(config: Config, device: str, save_dir: str | Path):
         config["name"],
         beamsearch_config
     )
-    logger.info(f"Finish to predict {config['name']} datasets.")
+    end = time.time()
+    logger.info(f"Finish to predict {config['name']} datasets with beam {beamsearch_config.num_beams} search cost {end - start:.4f} seconds.")
     np.save(save_path, results)
 
 @click.command()
