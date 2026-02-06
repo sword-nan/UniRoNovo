@@ -148,11 +148,7 @@ class UniDeID(BaseModule, MixIn):
         spectrum_mask: torch.BoolTensor,
         cache_return_config: model_configs.EncoderOutputConfig
     ):
-        batch_size = mz.shape[0]
-        device = mz.device
-        precursor_positions = torch.zeros(batch_size, 1, device=device)
-        positions = torch.concat([precursor_positions, mz[:, 1:]], dim=1)
-        pos_emb = self.spectrum_encoder.rope.get_cos_sin_emb(positions)
+        pos_emb = self.spectrum_encoder.rope.get_cos_sin_emb(mz)
         output: model_configs.EncoderOutput = self.encoder.encode(
             hidden_states,
             pos_emb,
