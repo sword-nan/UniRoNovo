@@ -123,7 +123,7 @@ class UniDeID(BaseModule, MixIn):
             self.model_config["peptide"]["hidden_size"],
             self.model_config["peptide"]["vocab_size"]
         )
-        self.logits_scale = nn.Parameter(torch.ones([]) * np.log(1 / self.model_config["logits_scale"]))
+        # self.logits_scale = nn.Parameter(torch.ones([]) * np.log(1 / self.model_config["logits_scale"]))
     
     def full_accuracy(self, logits: torch.FloatTensor, targets: torch.LongTensor, mask: torch.BoolTensor):
         preds = logits.argmax(dim=-1)
@@ -344,13 +344,13 @@ class UniDeID(BaseModule, MixIn):
         peptide_token: torch.LongTensor,
         peptide_mask: torch.BoolTensor,
     ):
-        mz = spectra[..., 0]
-        loss_spc, sim_s2p, accuracy_spc, spectra_hidden_states = self.spectrum_peptide_contrastive(
-            spectra,
-            spectra_mask,
-            peptide_token,
-            peptide_mask
-        )
+        # mz = spectra[..., 0]
+        # loss_spc, sim_s2p, accuracy_spc, spectra_hidden_states = self.spectrum_peptide_contrastive(
+        #     spectra,
+        #     spectra_mask,
+        #     peptide_token,
+        #     peptide_mask
+        # )
         # spectrum peptide matching
         # loss_spm, accuracy_spm = self.spectrum_peptide_matching(
         #     mz,
@@ -361,6 +361,14 @@ class UniDeID(BaseModule, MixIn):
         #     sim_s2p
         # )
         # denovo spg
+        mz = spectra[..., 0]
+        intensity = spectra[..., 1]
+        spectrum_outputs = self.encode_spectrum(
+            mz,
+            intensity,
+            spectra_mask
+        )
+        spectra_hidden_states = spectrum_outputs.last_hidden_states
         loss_spg, accuracy_spg = self.spectrum_peptide_generation(
             mz,
             spectra_hidden_states,
@@ -368,7 +376,8 @@ class UniDeID(BaseModule, MixIn):
             peptide_token,
             peptide_mask
         )
-        return loss_spc, loss_spg, accuracy_spc, accuracy_spg
+        return loss_spg, accuracy_spg
+        # return loss_spc, loss_spg, accuracy_spc, accuracy_spg
         # return loss_spc, loss_spm, loss_spg, accuracy_spc, accuracy_spm, accuracy_spg
     
     def common_step(self, batch, batch_idx, train: bool=True):
@@ -380,13 +389,20 @@ class UniDeID(BaseModule, MixIn):
         #     peptide_tokens,
         #     peptide_mask,
         # )
-        loss_spc, loss_spg, accuracy_spc, accuracy_spg = self.forward(
+        loss_spg, accuracy_spg = self.forward(
             spectra,
             precursors,
             spectra_mask,
             peptide_tokens,
             peptide_mask,
         )
+        # loss_spc, loss_spg, accuracy_spc, accuracy_spg = self.forward(
+        #     spectra,
+        #     precursors,
+        #     spectra_mask,
+        #     peptide_tokens,
+        #     peptide_mask,
+        # )
         kwargs = {
             "on_epoch": True,
             "on_step": True if train else False,
@@ -395,11 +411,12 @@ class UniDeID(BaseModule, MixIn):
         prefix = "train_" if train else "val_"
         self.log(f"{prefix}loss_spg", loss_spg, prog_bar=train, **kwargs)
         self.log(f"{prefix}accuracy_spg", accuracy_spg, prog_bar=train, **kwargs)
-        self.log(f"{prefix}loss_spc", loss_spc, prog_bar=train, **kwargs)
-        self.log(f"{prefix}accuracy_spc", accuracy_spc, prog_bar=train, **kwargs)
+        # self.log(f"{prefix}loss_spc", loss_spc, prog_bar=train, **kwargs)
+        # self.log(f"{prefix}accuracy_spc", accuracy_spc, prog_bar=train, **kwargs)
         # self.log(f"{prefix}loss_spm", loss_spm, prog_bar=train, **kwargs)
         # self.log(f"{prefix}accuracy_spm", accuracy_spm, prog_bar=train, **kwargs)
-        return 0.5 * loss_spc + loss_spg
+        return loss_spg
+        # return 0.5 * loss_spc + loss_spg
         # return loss_spc + loss_spm + loss_spg
     
     # def inference_batch(self, src_len: int, cache: model_configs.Cache, spectra_mask: torch.BoolTensor, peptide_token: torch.LongTensor):
