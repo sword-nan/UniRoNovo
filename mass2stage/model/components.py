@@ -230,9 +230,11 @@ class CausalSelfAttention(nn.Module):
             k = torch.cat([past_key_value.key, k], dim=2)
             v = torch.cat([past_key_value.value, v], dim=2)
         
+        # 推理时使用 kv cache 导致长度不一致
+        is_causal = (q.size(-2) == k.size(-2))
         atten_output = F.scaled_dot_product_attention(
             q, k, v,
-            is_causal=True,
+            is_causal=is_causal, # 如果一直表示 True 则导致 1 * K 的矩阵中仅有最左上角的 token 可见
             dropout_p=self.dropout if self.training else 0.0
         )
         atten_output = recover_hidden_states(atten_output)
