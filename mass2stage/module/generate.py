@@ -1,4 +1,5 @@
 from dataclasses import dataclass
+from typing import Optional
 
 import torch
 import torch.nn.functional as F
@@ -291,23 +292,26 @@ def _prepare_state(
         ),
     )
 
-def _decode_step(module: Stage2 | UniDeID, tokens_last, src_len, spectra_mask, cache, dtype):
+def _decode_step(
+    module: UniDeID,
+    tokens_last: torch.LongTensor,
+    spectra_hidden_states: torch.Tensor,
+    spectra_mask: torch.BoolTensor,
+    cache: Optional[model_configs.Cache]=None,
+    dtype: torch.dtype=torch.bfloat16
+):
     hidden_states = module.word_embedding(tokens_last).to(dtype)
-    decoder_outputs = module.encoder.decode(
-        hidden_states,
-        src_len,
-        spectra_mask,
-        cache,
-        model_configs.EncoderOutputConfig(
-            return_cache=True,
-            return_hidden_states=False
-        ),
+    decoder_outputs: model_configs.EncoderOutput = module.decoder(
+        hidden_states=hidden_states,
+        mem_hidden_states=spectra_hidden_states,
+        mem_attention_mask=spectra_mask,
+        cache=cache,
+        cache_return_config=model_configs.EncoderOutputConfig(
+            False,
+            True
+        )
     )
-    if isinstance(module, Stage2):
-        logits = module.head(decoder_outputs.last_hidden_states)[:, -1, :].float()
-    else:
-        logits = module.denovo_head(decoder_outputs.last_hidden_states)[:, -1, :].float()
-    
+    logits = module.denovo_head(decoder_outputs.last_hidden_states)[:, -1, :].float()
     return F.log_softmax(logits, dim=-1), decoder_outputs.cache
 
 def _apply_quality_control(
@@ -569,7 +573,7 @@ def update_state(
 
 @torch.no_grad()
 def beam_search_direct(
-    module: Stage2 | UniDeID,
+    module: UniDeID,
     data_module: DeNovoDataLoaderModule,
     device: str,
     desc: str,
@@ -600,34 +604,11 @@ def beam_search_direct(
                 S=beamsearch_config.num_beams
             )
             spectra_mask = spectra_mask.to(device)
-            if isinstance(module, Stage2):
-                enc_out = module.encode_spectrum(
-                    spectra[..., 0],
-                    spectra[..., 1],
-                    spectra_mask,
-                    model_configs.EncoderOutputConfig(
-                        return_cache=True,
-                        return_hidden_states=False
-                    ),
-                )
-            else:
-                spectrum_outputs = module.encode_spectrum(
-                    spectra[..., 0],
-                    spectra[..., 1],
-                    spectra_mask
-                )
-                spectra_hidden_states = module.mlp(spectrum_outputs.last_hidden_states)
-                enc_out = module.encode_aligned_spectrum(
-                    spectra[..., 0],
-                    spectra_hidden_states,
-                    spectra_mask,
-                    model_configs.EncoderOutputConfig(
-                        return_cache=True,
-                        return_hidden_states=False
-                )
+            spectrum_outputs = module.encode_spectrum(
+                spectra[..., 0],
+                spectra[..., 1],
+                spectra_mask
             )
-            
-            src_len = enc_out.cache.past_length
 
             # 状态信息
             state = _prepare_state(
@@ -635,7 +616,7 @@ def beam_search_direct(
                 beamsearch_config.mass_tolerance,
                 beamsearch_config.min_len,
                 dtype, device,
-                pad_token, sos_token 
+                pad_token, sos_token
             )
 
             sos_tokens = torch.full(
@@ -648,9 +629,9 @@ def beam_search_direct(
             init_log_probs, initial_cache = _decode_step(
                 module,
                 sos_tokens,
-                src_len,
+                spectrum_outputs.last_hidden_states,
                 spectra_mask,
-                enc_out.cache,
+                None,
                 dtype,
             )
             cache = repeat_cache_for_beam(
@@ -666,6 +647,11 @@ def beam_search_direct(
                 precursors
             )
             # ------- 生成 -----------------
+            spectra_hidden_states = einops.repeat(
+                spectrum_outputs.last_hidden_states,
+                "B L D -> (B S) L D",
+                S=beamsearch_config.num_beams
+            )
             spectra_mask = einops.repeat(
                 spectra_mask,
                 "B L -> (B S) L",
@@ -677,7 +663,7 @@ def beam_search_direct(
                 log_probs, cache = _decode_step(
                     module,
                     last_tokens,
-                    src_len,
+                    spectra_hidden_states,
                     spectra_mask,
                     state.current.cache,
                     dtype,

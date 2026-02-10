@@ -16,7 +16,7 @@ from mass2stage.config.predict import BeamSearchConfig
 from mass2stage.module.generate import beam_search_direct
 
 # 24GB 显存最大容纳量
-N = 500
+N = 2000
 
 def init_module(ckpt_path: str, device: str):
     module = UniDeID.load_from_checkpoint(ckpt_path, map_location="cpu")
